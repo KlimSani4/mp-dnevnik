@@ -8,18 +8,22 @@ from __future__ import annotations
 
 from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+
+from src.gateways.telegram.ui import button
+from src.shared.emoji import ic
 
 router = Router(name="guide")
 
 SITE_URL = "https://nexora.digitaldrugs.tech"
 
-# (ключ, кнопка, текст)
-SECTIONS: list[tuple[str, str, str]] = [
+# (ключ, иконка, кнопка, текст)
+SECTIONS: list[tuple[str, str, str, str]] = [
     (
         "group",
-        "👥 Группа и староста",
-        "👥 <b>Группа и староста</b>\n\n"
+        "group",
+        "Группа и староста",
+        f"{ic('group')} <b>Группа и староста</b>\n\n"
         "Всё в Nexora крутится вокруг группы: расписание, задания, очередь на сдачу.\n\n"
         "• <b>Вступить</b> — /settings → «Указать группу», номер как на rasp.dmami.ru.\n"
         "• <b>Первый из группы</b> создаёт её и становится старостой.\n"
@@ -32,8 +36,9 @@ SECTIONS: list[tuple[str, str, str]] = [
     ),
     (
         "schedule",
-        "📅 Расписание",
-        "📅 <b>Расписание</b>\n\n"
+        "digest",
+        "Расписание",
+        f"{ic('digest')} <b>Расписание</b>\n\n"
         "Подтягивается с rasp.dmami.ru само, следить за сайтом Политеха не нужно.\n\n"
         "• /schedule — пары на сегодня, стрелками — другие дни.\n"
         "• Сводку раз в день (утром или вечером) и напоминание перед парой можно включить "
@@ -42,8 +47,9 @@ SECTIONS: list[tuple[str, str, str]] = [
     ),
     (
         "tasks",
-        "📝 Задания",
-        "📝 <b>Задания</b>\n\n"
+        "edit",
+        "Задания",
+        f"{ic('edit')} <b>Задания</b>\n\n"
         "• Задание добавляет любой участник — для всей группы или только для себя.\n"
         "• Групповое задание подтверждают голосованием: если оно ошибочное, его оспорят.\n"
         "• Свой прогресс отмечаете сами: «нужно сделать → на проверке → зачтено».\n"
@@ -52,8 +58,9 @@ SECTIONS: list[tuple[str, str, str]] = [
     ),
     (
         "queue",
-        "🙋 Очередь на сдачу",
-        "🙋 <b>Очередь на сдачу лабораторных</b>\n\n"
+        "queue",
+        "Очередь на сдачу",
+        f"{ic('queue')} <b>Очередь на сдачу лабораторных</b>\n\n"
         "• Староста или помощник открывает очередь на пару и выбирает порядок: кто раньше "
         "записался, случайно, сначала младшие ЛР или сначала должники.\n"
         "• /queue → «Записаться» → отметьте, какие ЛР сдаёте.\n"
@@ -64,15 +71,17 @@ SECTIONS: list[tuple[str, str, str]] = [
     ),
     (
         "subjects",
-        "📊 Предметы и допуск",
-        "📊 <b>Предметы и допуск</b>\n\n"
+        "subject",
+        "Предметы и допуск",
+        f"{ic('subject')} <b>Предметы и допуск</b>\n\n"
         "На сайте в «Предметах» видно, сколько работ сдано по каждому предмету и хватает ли "
         "их для допуска. Сколько лаб нужно для допуска, задаёт староста.",
     ),
     (
         "site",
-        "🌐 Сайт и бот",
-        "🌐 <b>Сайт и бот</b>\n\n"
+        "web",
+        "Сайт и бот",
+        f"{ic('web')} <b>Сайт и бот</b>\n\n"
         "Данные общие: что сделали в боте, видно на сайте, и наоборот.\n\n"
         "• <b>Бот</b> — быстрые действия и уведомления.\n"
         "• <b>Сайт</b> — доска заданий, неделя расписания, предметы, управление группой.\n\n"
@@ -80,10 +89,10 @@ SECTIONS: list[tuple[str, str, str]] = [
     ),
 ]
 
-_BY_KEY = {key: (button, text) for key, button, text in SECTIONS}
+_BY_KEY = {key: (icon, label, text) for key, icon, label, text in SECTIONS}
 
 INTRO = (
-    "❓ <b>Как работает Nexora</b>\n\n"
+    f"{ic('help')} <b>Как работает Nexora</b>\n\n"
     "1. Указываете группу — подтягивается расписание.\n"
     "2. Староста подтверждает, что вы из группы.\n"
     "3. Группа вместе ведёт задания и дедлайны, бот напоминает.\n\n"
@@ -92,26 +101,22 @@ INTRO = (
 
 
 def menu_keyboard() -> InlineKeyboardMarkup:
-    rows = [
-        [InlineKeyboardButton(text=button, callback_data=f"guide:{key}")]
-        for key, button, _ in SECTIONS
-    ]
-    rows.append([InlineKeyboardButton(text="🌐 Открыть сайт", url=SITE_URL)])
+    rows = [[button(label, icon, callback_data=f"guide:{key}")] for key, icon, label, _ in SECTIONS]
+    rows.append([button("Открыть сайт", "web", url=SITE_URL)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def section_keyboard(key: str) -> InlineKeyboardMarkup:
-    keys = [k for k, _, _ in SECTIONS]
+    keys = [k for k, *_ in SECTIONS]
     i = keys.index(key)
-    nav = [InlineKeyboardButton(text="← Все темы", callback_data="guide:menu")]
+    nav = [button("Все темы", "back", callback_data="guide:menu")]
     if i + 1 < len(keys):
         nxt = keys[i + 1]
-        nav.append(InlineKeyboardButton(text=f"{_BY_KEY[nxt][0]} →", callback_data=f"guide:{nxt}"))
+        icon, label, _ = _BY_KEY[nxt]
+        nav.append(button(label, icon, callback_data=f"guide:{nxt}"))
     rows = [nav]
     if key == "group":
-        rows.insert(
-            0, [InlineKeyboardButton(text="📚 Указать группу", callback_data="settings:group")]
-        )
+        rows.insert(0, [button("Указать группу", "group", callback_data="settings:group")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -129,4 +134,4 @@ async def callback_guide(callback: CallbackQuery) -> None:
     if key == "menu":
         await callback.message.edit_text(INTRO, reply_markup=menu_keyboard())
     elif key in _BY_KEY:
-        await callback.message.edit_text(_BY_KEY[key][1], reply_markup=section_keyboard(key))
+        await callback.message.edit_text(_BY_KEY[key][2], reply_markup=section_keyboard(key))

@@ -33,9 +33,9 @@ def test_wizard_offers_three_levels() -> None:
 
 def test_default_screen_is_quiet() -> None:
     text, kb = n.settings_view(n.Prefs({}, {}))
-    assert "Дедлайны: за сутки и за 3 часа, если не сдано" in text
-    assert "Сводка: выключена" in text
-    assert "Перед парой: выключено" in text
+    assert "<b>Дедлайны</b> · за сутки и за 3 часа, если не сдано" in text
+    assert "<b>Сводка</b> · выключена" in text
+    assert "<b>Перед парой</b> · выключено" in text
     labels = _texts(kb)
     assert "Сводка: выкл" in labels
     assert "Перед парой: выкл" in labels
@@ -52,16 +52,16 @@ def test_screen_shows_choices_when_enabled() -> None:
     labels = _texts(kb)
     assert "· 07:30 ·" in labels
     assert "· за 10 мин ·" in labels
-    assert "Сводка: каждый день в 07:30, пары на сегодня" in text
+    assert "<b>Сводка</b> · каждый день в 07:30, пары на сегодня" in text
 
 
 def test_everything_off_reads_plainly() -> None:
     p = n.Prefs({T.DEADLINE: False}, {"notify": {"quiet": "off"}})
     assert n.summary(p).splitlines() == [
-        "Дедлайны: выключены",
-        "Сводка: выключена",
-        "Перед парой: выключено",
-        "Тишина: нет",
+        "⏰ <b>Дедлайны</b> · выключены",
+        "📅 <b>Сводка</b> · выключена",
+        "🔔 <b>Перед парой</b> · выключено",
+        "🌙 <b>Тишина</b> · нет",
     ]
 
 

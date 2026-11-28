@@ -2,11 +2,15 @@
 
 import re
 from datetime import date, datetime, timedelta, timezone
+from html import escape
 from typing import Any
 
 from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
+
+from src.gateways.telegram.ui import button
+from src.shared.emoji import ic
 
 router = Router(name="schedule")
 
@@ -53,28 +57,35 @@ def format_entry_full(entry: dict[str, Any]) -> str:
     raw = entry.get("raw_data")
     link = extract_link(raw)
 
-    lines = [f"🕑 <b>{start}–{end}</b>"]
-    lines.append(f"📖 {name}" + (f" ({lesson_type})" if lesson_type else ""))
+    title = f"<b>{start}–{end}</b>  {escape(name)}"
+    if lesson_type:
+        title += f" <i>· {escape(lesson_type.lower())}</i>"
+    lines = [title]
+    where = []
     if teacher:
-        lines.append(f"👨‍🏫 Преподаватель: {teacher}")
+        where.append(f"{ic('teacher')} {escape(teacher)}")
     if room and location:
-        lines.append(f"🏫 Аудитория: {room} ({location})")
+        where.append(f"{ic('room')} {escape(room)}, {escape(location)}")
     elif location:
-        lines.append(f"📍 {location}")
+        where.append(f"{ic('room')} {escape(location)}")
+    if where:
+        lines.append(" · ".join(where))
     if link:
-        lines.append(f"💻 Онлайн: {link}")
+        lines.append(f'{ic("online")} <a href="{escape(link, quote=True)}">Подключиться</a>')
 
     return "\n".join(lines)
 
 
 def format_day_full(target_date: date, entries: list[dict[str, Any]], group_code: str) -> str:
-    """Format full day schedule — matches competitor style."""
-    date_str = target_date.strftime("%d.%m.%Y")
+    """День расписания: заголовок с датой, пары блоками."""
     weekday_name = WEEKDAY_NAMES.get(target_date.isoweekday(), "")
-    header = f"📅 <b>{date_str} ({weekday_name})</b>\nГруппа: {group_code}\n"
+    header = (
+        f"{ic('digest')} <b>{weekday_name}, {target_date.strftime('%d.%m')}</b>"
+        f" · {escape(group_code)}\n"
+    )
 
     if not entries:
-        return header + "\nПар нет! 🎉"
+        return header + "\nПар нет"
 
     blocks = [format_entry_full(e) for e in entries]
     return header + "\n" + "\n\n".join(blocks)
@@ -94,25 +105,17 @@ def schedule_keyboard(target_date: date) -> InlineKeyboardMarkup:
     )
 
     row1 = [
-        InlineKeyboardButton(
-            text=f"◀ {prev_label}", callback_data=f"sched:{prev_date.isoformat()}"
-        ),
-        InlineKeyboardButton(
-            text=f"{next_label} ▶", callback_data=f"sched:{next_date.isoformat()}"
-        ),
+        button(prev_label, "back", callback_data=f"sched:{prev_date.isoformat()}"),
+        button(next_label, "next", callback_data=f"sched:{next_date.isoformat()}"),
     ]
 
     row2 = []
     if target_date != today:
-        row2.append(
-            InlineKeyboardButton(text="📅 Сегодня", callback_data=f"sched:{today.isoformat()}")
-        )
+        row2.append(button("Сегодня", "digest", callback_data=f"sched:{today.isoformat()}"))
 
     tomorrow = today + timedelta(days=1)
     if target_date != tomorrow:
-        row2.append(
-            InlineKeyboardButton(text="➡️ Завтра", callback_data=f"sched:{tomorrow.isoformat()}")
-        )
+        row2.append(button("Завтра", "quiet", callback_data=f"sched:{tomorrow.isoformat()}"))
 
     rows = [row1]
     if row2:
@@ -157,7 +160,7 @@ async def _render_schedule(
         text = format_day_full(target_date, entries, group.code)
     except Exception as exc:
         text = (
-            f"📅 <b>Расписание для {group.code}</b>\n\n"
+            f"{ic('digest')} <b>Расписание для {group.code}</b>\n\n"
             f"Не удалось загрузить расписание. Попробуй позже.\n"
             f"<code>{exc}</code>"
         )
@@ -179,12 +182,13 @@ async def cmd_schedule(message: Message) -> None:
 
         if not identity:
             await message.answer(
-                "📅 <b>Расписание</b>\n\nСначала зарегистрируйся: /start", parse_mode="HTML"
+                f"{ic('digest')} <b>Расписание</b>\n\nСначала зарегистрируйся: /start",
+                parse_mode="HTML",
             )
             return
         if not group:
             await message.answer(
-                "📅 <b>Расписание</b>\n\nУкажи группу в /settings.", parse_mode="HTML"
+                f"{ic('digest')} <b>Расписание</b>\n\nУкажи группу в /settings.", parse_mode="HTML"
             )
             return
 
@@ -209,12 +213,13 @@ async def cmd_today(message: Message) -> None:
 
         if not identity:
             await message.answer(
-                "📅 <b>Расписание</b>\n\nСначала зарегистрируйся: /start", parse_mode="HTML"
+                f"{ic('digest')} <b>Расписание</b>\n\nСначала зарегистрируйся: /start",
+                parse_mode="HTML",
             )
             return
         if not group:
             await message.answer(
-                "📅 <b>Расписание</b>\n\nУкажи группу в /settings.", parse_mode="HTML"
+                f"{ic('digest')} <b>Расписание</b>\n\nУкажи группу в /settings.", parse_mode="HTML"
             )
             return
 
@@ -239,12 +244,13 @@ async def cmd_tomorrow(message: Message) -> None:
 
         if not identity:
             await message.answer(
-                "📅 <b>Расписание</b>\n\nСначала зарегистрируйся: /start", parse_mode="HTML"
+                f"{ic('digest')} <b>Расписание</b>\n\nСначала зарегистрируйся: /start",
+                parse_mode="HTML",
             )
             return
         if not group:
             await message.answer(
-                "📅 <b>Расписание</b>\n\nУкажи группу в /settings.", parse_mode="HTML"
+                f"{ic('digest')} <b>Расписание</b>\n\nУкажи группу в /settings.", parse_mode="HTML"
             )
             return
 
@@ -294,16 +300,16 @@ async def cb_schedule(callback: CallbackQuery) -> None:
 def format_deadline(assignment: Any) -> str:
     subject_name = assignment.subject.name if assignment.subject else "Неизвестно"
     deadline_str = assignment.deadline.strftime("%d.%m %H:%M") if assignment.deadline else "—"
-    priority_icons = {"urgent": "🔴", "high": "🟠", "normal": "🟡", "low": "🟢"}
-    icon = priority_icons.get(getattr(assignment, "priority", "normal"), "📌")
+    urgent = getattr(assignment, "priority", "normal") in ("urgent", "high")
+    mark = f"{ic('urgent')} " if urgent else ""
 
-    lines = [f"{icon} <b>{assignment.title}</b>"]
-    lines.append(f"   📚 {subject_name}  ⏰ {deadline_str}")
+    lines = [f"{mark}<b>{escape(assignment.title)}</b>"]
+    lines.append(f"{ic('subject')} {escape(subject_name)} · {ic('deadline')} {deadline_str}")
     if assignment.description:
         desc = assignment.description[:120]
         if len(assignment.description) > 120:
             desc += "…"
-        lines.append(f"   {desc}")
+        lines.append(f"<i>{escape(desc)}</i>")
     return "\n".join(lines)
 
 
@@ -322,12 +328,13 @@ async def cmd_deadlines(message: Message) -> None:
 
         if not identity:
             await message.answer(
-                "⏰ <b>Дедлайны</b>\n\nСначала зарегистрируйся: /start", parse_mode="HTML"
+                f"{ic('deadline')} <b>Дедлайны</b>\n\nСначала зарегистрируйся: /start",
+                parse_mode="HTML",
             )
             return
         if not group:
             await message.answer(
-                "⏰ <b>Дедлайны</b>\n\nУкажи группу в /settings.", parse_mode="HTML"
+                f"{ic('deadline')} <b>Дедлайны</b>\n\nУкажи группу в /settings.", parse_mode="HTML"
             )
             return
 
@@ -336,14 +343,14 @@ async def cmd_deadlines(message: Message) -> None:
 
         if not deadlines:
             await message.answer(
-                f"⏰ <b>Дедлайны для {group.code}</b>\n\n"
-                "Ближайших дедлайнов нет! 🎉\n\n"
+                f"{ic('deadline')} <b>Дедлайны для {group.code}</b>\n\n"
+                "Ближайших дедлайнов нет.\n\n"
                 "Добавить можно через <a href='https://nexora.digitaldrugs.tech'>Nexora</a>.",
                 parse_mode="HTML",
             )
             return
 
         formatted = [format_deadline(d) for d in deadlines]
-        text = f"⏰ <b>Дедлайны для {group.code}</b>\n\n" + "\n\n".join(formatted)
+        text = f"{ic('deadline')} <b>Дедлайны для {group.code}</b>\n\n" + "\n\n".join(formatted)
 
     await message.answer(text, parse_mode="HTML")

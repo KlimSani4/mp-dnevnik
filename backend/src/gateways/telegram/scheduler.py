@@ -13,6 +13,7 @@ from apscheduler.triggers.cron import CronTrigger
 
 from src.core.models.notification import NotificationType
 from src.core.services import notify_prefs as np
+from src.shared.emoji import icon_id
 
 logger = logging.getLogger(__name__)
 
@@ -250,6 +251,7 @@ def mute_keyboard(ntype: NotificationType, *extra: InlineKeyboardButton) -> Inli
 
     mute = InlineKeyboardButton(
         text=MUTE_LABELS.get(ntype, "Не присылать такие"),
+        icon_custom_emoji_id=icon_id("mute"),
         callback_data=MuteCb(type=ntype.value).pack(),
     )
     return InlineKeyboardMarkup(inline_keyboard=[[*extra], [mute]] if extra else [[mute]])
@@ -516,6 +518,7 @@ async def send_deadline_reminders() -> None:
                                     InlineKeyboardButton(
                                         text="Сдал",
                                         style="success",
+                                        icon_custom_emoji_id=icon_id("done"),
                                         callback_data=DoneCb(assignment=assignment.id.hex).pack(),
                                     ),
                                 ),

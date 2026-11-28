@@ -119,7 +119,7 @@ def _state() -> Any:
 async def test_settings_without_group_then_create() -> None:
     text, kb = await settings.settings_view(2, "Ана")
     assert "не указана" in text
-    assert _buttons(kb)["📚 Указать группу"] == "settings:group"
+    assert _buttons(kb)["Указать группу"] == "settings:group"
 
     # Нет на rasp — понятная ошибка, состояние не сбрасывается
     m, st = _message(2, "999-999"), _state()
@@ -134,7 +134,7 @@ async def test_settings_without_group_then_create() -> None:
 
     text, kb = await settings.settings_view(2, "Ана")
     assert "241-3211</b> — староста" in text
-    assert "🚪 Выйти из 241-3211" in _buttons(kb)
+    assert "Выйти из 241-3211" in _buttons(kb)
 
 
 async def test_join_existing_then_leave(maker: async_sessionmaker[AsyncSession]) -> None:
@@ -170,7 +170,7 @@ async def test_start_and_guide() -> None:
         cb = _callback(2, data)
         await guide.callback_guide(cb)
         text = cb.message.edit_text.call_args.args[0]
-        assert text.startswith(("❓", "👥", "📅", "📝", "🙋", "📊", "🌐"))
+        assert text.startswith(("❓", "👥", "📅", "✏️", "📋", "📚", "🌐"))
         _buttons(cb.message.edit_text.call_args.kwargs["reply_markup"])
 
     m = _message(2)
@@ -187,7 +187,7 @@ async def test_bot_switches_group_with_confirmation(
     m, st = _message(2, "241-3211"), _state()
     await callbacks.process_group_input(m, st)
     assert "только в одной группе" in m.answer.call_args.args[0]
-    switch = _buttons(m.answer.call_args.kwargs["reply_markup"])["🔁 Сменить на 241-3211"]
+    switch = _buttons(m.answer.call_args.kwargs["reply_markup"])["Сменить на 241-3211"]
 
     cb = _callback(2, switch)
     await callbacks.callback_switch_group(cb)

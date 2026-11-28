@@ -92,10 +92,10 @@ def test_format_evening() -> None:
         )
     ]
     text = dd.format_evening(lessons, deadlines, today)
-    assert text.startswith("🌙 <b>Завтра</b> 2 пары, 09:00–12:10")
+    assert text.startswith("🌙 <b>Завтра</b> · 2 пары, 09:00–12:10")
     assert "завтра — ЛР 3" in text
     assert dd.format_evening([], [], today) == "🌙 <b>Завтра пар нет</b>"
 
 
 def test_morning_text_unchanged() -> None:
-    assert dd.format_morning([], [], date(2026, 11, 28)) == "☀️ <b>Доброе утро!</b> Сегодня пар нет"
+    assert dd.format_morning([], [], date(2026, 11, 28)) == "☀️ <b>Сегодня пар нет</b>"

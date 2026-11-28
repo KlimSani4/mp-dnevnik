@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_WEBHOOK_URL: str = ""
     TELEGRAM_WEBHOOK_SECRET: str = ""
+    # Свои иконки (кастомные эмодзи) в сообщениях и на кнопках. Telegram пускает их
+    # только если у владельца бота Premium; выключено — обычные эмодзи.
+    TELEGRAM_CUSTOM_EMOJI: bool = False
 
     # VK
     VK_CLIENT_ID: str = ""

@@ -7,11 +7,13 @@ from html import escape
 import httpx
 from aiogram import Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import InlineKeyboardMarkup, Message
 
 from src.core.services.auth import AuthService
 from src.gateways.telegram.deps import get_session
 from src.gateways.telegram.handlers.notify import wizard_button
+from src.gateways.telegram.ui import button
+from src.shared.emoji import ic
 
 logger = logging.getLogger(__name__)
 router = Router(name="start")
@@ -111,20 +113,20 @@ async def cmd_start(message: Message) -> None:
     groups = await _my_groups(tg_user.id) or []
     if groups:
         welcome_text = (
-            f"С возвращением, {escape(tg_user.first_name)}!\n\n"
-            "• /schedule — пары на сегодня\n"
-            "• /deadlines — что скоро сдавать\n"
-            "• /queue — очередь на сдачу лабораторных\n"
-            "• /notify — что и когда присылать\n"
-            "• /settings — группа и аккаунт\n"
-            "• /guide — как всё устроено"
+            f"<b>С возвращением, {escape(tg_user.first_name)}</b>\n\n"
+            f"{ic('digest')} /schedule — пары на сегодня\n"
+            f"{ic('deadline')} /deadlines — что скоро сдавать\n"
+            f"{ic('queue')} /queue — очередь на сдачу лабораторных\n"
+            f"{ic('class')} /notify — что и когда присылать\n"
+            f"{ic('settings')} /settings — группа и аккаунт\n"
+            f"{ic('help')} /guide — как всё устроено"
         )
         setup = [] if await _setup_done(tg_user.id) else [[wizard_button()]]
         keyboard = InlineKeyboardMarkup(
             inline_keyboard=[
                 *setup,
-                [InlineKeyboardButton(text="🌐 Открыть сайт", url=SITE_URL)],
-                [InlineKeyboardButton(text="❓ Как это работает", callback_data="guide:menu")],
+                [button("Открыть сайт", "web", url=SITE_URL)],
+                [button("Как это работает", "help", callback_data="guide:menu")],
             ]
         )
     else:
@@ -135,12 +137,16 @@ async def cmd_start(message: Message) -> None:
             "1. Укажите группу — расписание подтянется само.\n"
             "2. Староста подтвердит, что вы из группы. Если вы первый — станете старостой.\n"
             "3. Дальше бот пишет только по делу: напомнит о дедлайнах. Остальное — по запросу.\n\n"
-            "Начнём с группы 👇"
+            "Начнём с группы."
         )
         keyboard = InlineKeyboardMarkup(
             inline_keyboard=[
-                [InlineKeyboardButton(text="📚 Указать группу", callback_data="settings:group")],
-                [InlineKeyboardButton(text="❓ Как это работает", callback_data="guide:menu")],
+                [
+                    button(
+                        "Указать группу", "group", callback_data="settings:group", style="primary"
+                    )
+                ],
+                [button("Как это работает", "help", callback_data="guide:menu")],
             ]
         )
 
@@ -190,8 +196,6 @@ async def cmd_help(message: Message) -> None:
         + "\n\nНе понятно, как всё устроено? /guide — коротко по темам.\n"
         "Вопрос или ошибка — Настройки → «Поддержка» на сайте.",
         reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="❓ Как это работает", callback_data="guide:menu")]
-            ]
+            inline_keyboard=[[button("Как это работает", "help", callback_data="guide:menu")]]
         ),
     )

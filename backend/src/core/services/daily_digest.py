@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from html import escape
 
+from src.shared.emoji import ic
+
 MOSCOW_TZ = timezone(timedelta(hours=3))
 
 SUBJECT_MAX = 48  # длинные названия предметов обрезаем, чтобы строка помещалась в экран
@@ -83,8 +85,8 @@ def format_morning(
         lessons,
         deadlines,
         today,
-        header="☀️ <b>Доброе утро!</b> Сегодня",
-        empty="☀️ <b>Доброе утро!</b> Сегодня пар нет",
+        header=f"{ic('morning')} <b>Сегодня</b>",
+        empty=f"{ic('morning')} <b>Сегодня пар нет</b>",
     )
 
 
@@ -98,8 +100,8 @@ def format_evening(
         lessons,
         deadlines,
         today,
-        header="🌙 <b>Завтра</b>",
-        empty="🌙 <b>Завтра пар нет</b>",
+        header=f"{ic('quiet')} <b>Завтра</b>",
+        empty=f"{ic('quiet')} <b>Завтра пар нет</b>",
     )
 
 
@@ -120,14 +122,14 @@ def _format_day(
         span = first.start.strftime("%H:%M")
         if last.end:
             span += f"–{last.end.strftime('%H:%M')}"
-        lines.append(f"{header} {n} {plural(n, 'пара', 'пары', 'пар')}, {span}")
+        lines.append(f"{header} · {n} {plural(n, 'пара', 'пары', 'пар')}, {span}")
         lines.append("")
         for lesson in lessons:
             details = [escape(shorten(lesson.subject))]
             if lesson.lesson_type:
                 details.append(escape(lesson.lesson_type.lower()))
             if lesson.place:
-                details.append(escape(lesson.place))
+                details.append(f"{ic('room')} {escape(lesson.place)}")
             lines.append(f"<b>{lesson.start.strftime('%H:%M')}</b>  " + " · ".join(details))
     else:
         lines.append(empty)
@@ -135,7 +137,7 @@ def _format_day(
     if deadlines:
         shown = sorted(deadlines, key=lambda d: d.deadline)[:DEADLINE_MAX]
         lines.append("")
-        lines.append("⏰ <b>Дедлайны</b>")
+        lines.append(f"{ic('deadline')} <b>Дедлайны</b>")
         for d in shown:
             lines.append(
                 f"• {_deadline_when(d.deadline, today)} — {escape(shorten(d.title, 60))}"
@@ -153,4 +155,6 @@ def format_deadline_reminder(title: str, subject: str, deadline: datetime, hours
     local = (deadline if deadline.tzinfo else deadline.replace(tzinfo=UTC)).astimezone(MOSCOW_TZ)
     when = local.strftime("%H:%M")
     left = f"сдать завтра до {when}" if hours >= 24 else f"осталось {hours} часа, до {when}"
-    return f"⏰ <b>{escape(shorten(title, 80))}</b>\n{escape(shorten(subject))} · {left}"
+    return (
+        f"{ic('deadline')} <b>{escape(shorten(title, 80))}</b>\n{escape(shorten(subject))} · {left}"
+    )

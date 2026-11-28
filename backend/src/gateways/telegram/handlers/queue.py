@@ -39,6 +39,7 @@ from src.core.models.user import User
 from src.core.schemas.queue import QueueCreate, QueueDetail
 from src.core.services.queue import LabQueueService
 from src.gateways.telegram.deps import get_session
+from src.shared.emoji import ic, icon_id
 from src.shared.exceptions import AppException
 
 logger = logging.getLogger(__name__)
@@ -122,11 +123,40 @@ def _hex(value: str) -> uuid.UUID | None:
         return None
 
 
+# Эмодзи в начале подписи → иконка набора. Подписи остаются с обычными эмодзи: если свои
+# иконки выключены, кнопки выглядят как раньше.
+_LEAD_ICONS = {
+    "✅": "done",
+    "❌": "close",
+    "✋": "add",
+    "🔢": "edit",
+    "🚪": "leave",
+    "⏭": "next",
+    "⤵️": "next",
+    "🔁": "refresh",
+    "🔄": "refresh",
+    "🚶": "leave",
+    "▶️": "next",
+    "🔒": "close",
+    "📋": "queue",
+    "📝": "edit",
+    "💾": "done",
+    "➕": "add",
+    "←": "back",
+}
+
+
+def _button(text: str, data: str) -> InlineKeyboardButton:
+    lead, _, rest = text.partition(" ")
+    icon = icon_id(_LEAD_ICONS[lead]) if lead in _LEAD_ICONS and rest else None
+    if icon is None:
+        return InlineKeyboardButton(text=text, callback_data=data)
+    return InlineKeyboardButton(text=rest, callback_data=data, icon_custom_emoji_id=icon)
+
+
 def _kb(rows: list[list[tuple[str, str]]]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text=t, callback_data=d) for t, d in row] for row in rows if row
-        ]
+        inline_keyboard=[[_button(t, d) for t, d in row] for row in rows if row]
     )
 
 
@@ -158,7 +188,7 @@ def render_card(q: QueueDetail) -> str:
     if q.start_time:
         when += f" {q.start_time.strftime('%H:%M')}"
     lines = [
-        f"📋 <b>{escape(q.title)}</b> · {when}",
+        f"{ic('queue')} <b>{escape(q.title)}</b> · {when}",
         f"{STATUS_TITLES.get(q.status, q.status)} · порядок: {MODE_TITLES.get(QueueMode(q.mode), q.mode)}",
         f"За подход — до {q.max_labs} ЛР",
         "",
@@ -178,18 +208,21 @@ def render_card(q: QueueDetail) -> str:
     passed = sum(e.status == "passed" for e in q.finished)
     failed = len(q.finished) - passed
     if q.finished:
-        lines += ["", f"✅ Сдали: {passed} · ❌ не сдали: {failed}"]
+        lines += ["", f"{ic('done')} Сдали: {passed} · {ic('close')} не сдали: {failed}"]
 
     me = q.me
     if me and me.status == "current":
-        lines += ["", "🔔 <b>Ваша очередь сдавать!</b>"]
+        lines += ["", f"{ic('class')} <b>Ваша очередь сдавать!</b>"]
     elif me and me.status == "waiting":
         ahead = me.position - 1 + (1 if any(e.status == "current" for e in q.entries) else 0)
         lines += ["", f"Вы {me.position}-й в очереди, впереди {ahead}."]
     for s in q.incoming_swaps:
-        lines += ["", f"🔁 {escape(s.from_name)} просит поменяться с вами местами."]
+        lines += ["", f"{ic('refresh')} {escape(s.from_name)} просит поменяться с вами местами."]
     if q.outgoing_swap:
-        lines += ["", f"⏳ Ждём ответа от {escape(q.outgoing_swap.to_name)} на обмен местами."]
+        lines += [
+            "",
+            f"{ic('time')} Ждём ответа от {escape(q.outgoing_swap.to_name)} на обмен местами.",
+        ]
     return "\n".join(lines)
 
 
@@ -284,7 +317,7 @@ async def _list(
         )
     queues = await svc.list_for_group(group.code, user)
     is_host = await svc.is_host(group.id, user)
-    lines = [f"📋 <b>Очереди группы {escape(group.code)}</b>", ""]
+    lines = [f"{ic('queue')} <b>Очереди группы {escape(group.code)}</b>", ""]
     rows: list[list[tuple[str, str]]] = []
     if not queues:
         lines.append("Сейчас открытых очередей нет.")
@@ -355,12 +388,12 @@ async def cb_pick_labs(callback: CallbackQuery) -> None:
         joined = q.me is not None and q.me.status in ("waiting", "current")
         chosen = [n for n in range(1, MAX_LAB_BUTTON + 1) if mask >> (n - 1) & 1]
         text = (
-            f"📋 <b>{escape(q.title)}</b>\n\n"
+            f"{ic('queue')} <b>{escape(q.title)}</b>\n\n"
             f"Какие ЛР сдаёте? Можно до {q.max_labs} за раз.\n"
             f"Выбрано: {_labs(chosen) if chosen else '—'}"
         )
         if len(chosen) > q.max_labs:
-            text += f"\n\n⚠️ Слишком много — оставьте не больше {q.max_labs}."
+            text += f"\n\n{ic('warn')} Слишком много — оставьте не больше {q.max_labs}."
         return text, labs_keyboard(qid.hex, mask, q.max_labs, joined)
 
     await _run(callback, act)
@@ -526,7 +559,7 @@ async def cb_new_lessons(callback: CallbackQuery) -> None:
         ]
         rows.append([("← Назад", "q:l")])
         text = (
-            "На какую пару открыть очередь? ✅ — очередь уже есть."
+            f"На какую пару открыть очередь? {ic('done')} — очередь уже есть."
             if lessons
             else "Сегодня пар нет — открыть очередь не на что."
         )

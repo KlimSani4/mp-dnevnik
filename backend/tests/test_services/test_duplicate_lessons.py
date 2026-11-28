@@ -163,10 +163,10 @@ def test_morning_lists_lessons_and_deadlines() -> None:
     ]
     text = dd.format_morning(lessons, deadlines, today)
 
-    assert "Сегодня 2 пары, 14:30–17:40" in text
+    assert "<b>Сегодня</b> · 2 пары, 14:30–17:40" in text
     assert text.index("<b>14:30</b>") < text.index("<b>16:10</b>")
     assert text.count("<b>16:10</b>") == 1
-    assert "лаб. работа · ав5108" in text
+    assert "лаб. работа · 📍 ав5108" in text
     # дедлайны по порядку, время по Москве, «конец дня» без времени
     assert "• сегодня до 18:00 — ЛР №2 &lt;html&gt;" in text
     assert "• завтра — ЛР №3" in text
@@ -175,7 +175,7 @@ def test_morning_lists_lessons_and_deadlines() -> None:
 
 def test_morning_without_lessons_and_deadlines() -> None:
     text = dd.format_morning([], [], date(2026, 11, 5))
-    assert text == "☀️ <b>Доброе утро!</b> Сегодня пар нет"
+    assert text == "☀️ <b>Сегодня пар нет</b>"
 
 
 def test_morning_limits_deadlines() -> None:

@@ -9,6 +9,8 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from src.gateways.telegram.deps import get_session
+from src.gateways.telegram.ui import button
+from src.shared.emoji import ic
 
 router = Router(name="settings")
 
@@ -49,33 +51,26 @@ async def settings_view(tg_id: int, first_name: str) -> tuple[str, InlineKeyboar
             InlineKeyboardMarkup(inline_keyboard=[]),
         )
     rows: list[list[InlineKeyboardButton]] = []
-    lines = ["⚙️ <b>Настройки</b>", "", f"<b>Вы:</b> {escape(first_name)}"]
+    lines = [f"{ic('settings')} <b>Настройки</b>", "", f"{ic('teacher')} {escape(first_name)}"]
     if groups:
-        lines.append("<b>Группа:</b> " + "; ".join(_group_line(*g) for g in groups))
+        lines.append(f"{ic('group')} " + "; ".join(_group_line(*g) for g in groups))
         for code, _, _ in groups:
-            rows.append(
-                [
-                    InlineKeyboardButton(
-                        text=f"🚪 Выйти из {code}", callback_data=f"group:leave:{code}"
-                    )
-                ]
-            )
-        rows.insert(
-            0, [InlineKeyboardButton(text="🔁 Другая группа", callback_data="settings:group")]
-        )
+            rows.append([button(f"Выйти из {code}", "leave", callback_data=f"group:leave:{code}")])
+        rows.insert(0, [button("Другая группа", "refresh", callback_data="settings:group")])
     else:
         lines += [
-            "<b>Группа:</b> не указана",
+            f"{ic('group')} Группа не указана",
             "",
             "Без группы нет расписания и заданий — укажите её первой.",
         ]
         rows.insert(
-            0, [InlineKeyboardButton(text="📚 Указать группу", callback_data="settings:group")]
+            0,
+            [button("Указать группу", "group", callback_data="settings:group", style="primary")],
         )
     rows += [
-        [InlineKeyboardButton(text="🔔 Уведомления", callback_data="settings:notifications")],
-        [InlineKeyboardButton(text="🌐 Открыть сайт", url=SITE_URL)],
-        [InlineKeyboardButton(text="❓ Как это работает", callback_data="guide:menu")],
+        [button("Уведомления", "class", callback_data="settings:notifications")],
+        [button("Открыть сайт", "web", url=SITE_URL)],
+        [button("Как это работает", "help", callback_data="guide:menu")],
     ]
     return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -123,7 +118,9 @@ async def callback_leave_ask(callback: CallbackQuery) -> None:
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
                 [
-                    InlineKeyboardButton(text="Да, выйти", callback_data=f"group:leave!:{code}"),
+                    button(
+                        "Да, выйти", "leave", callback_data=f"group:leave!:{code}", style="danger"
+                    ),
                     InlineKeyboardButton(text="Отмена", callback_data="settings:menu"),
                 ]
             ]
@@ -157,7 +154,7 @@ async def callback_leave_confirm(callback: CallbackQuery) -> None:
             "Чтобы вступить в другую — /settings → «Указать группу».",
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[
-                    [InlineKeyboardButton(text="📚 Указать группу", callback_data="settings:group")]
+                    [button("Указать группу", "group", callback_data="settings:group")]
                 ]
             ),
         )

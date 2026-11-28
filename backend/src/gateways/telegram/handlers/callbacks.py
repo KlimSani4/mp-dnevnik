@@ -12,6 +12,8 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from src.core.services.group import GroupService
 from src.gateways.telegram.deps import get_session
 from src.gateways.telegram.handlers.notify import wizard_button
+from src.gateways.telegram.ui import button
+from src.shared.emoji import ic
 
 logger = logging.getLogger(__name__)
 router = Router(name="callbacks")
@@ -29,7 +31,7 @@ async def callback_settings_group(callback: CallbackQuery, state: FSMContext) ->
     await callback.answer()
     await state.set_state(GroupSelection.waiting_for_group)
     await callback.message.answer(  # type: ignore[union-attr]
-        "📚 <b>Ваша группа</b>\n\n"
+        f"{ic('group')} <b>Ваша группа</b>\n\n"
         "Напишите номер, как в расписании Политеха: например, <code>241-327</code> "
         "или <code>24А-431</code>.\n\n"
         "• Если группа уже есть в Nexora — отправим заявку старосте.\n"
@@ -73,8 +75,8 @@ async def _join(
         markup = InlineKeyboardMarkup(
             inline_keyboard=[
                 [
-                    InlineKeyboardButton(
-                        text=f"🔁 Сменить на {target}", callback_data=f"group:switch:{target}"
+                    button(
+                        f"Сменить на {target}", "refresh", callback_data=f"group:switch:{target}"
                     ),
                     InlineKeyboardButton(text="Оставить", callback_data="settings:menu"),
                 ]
@@ -85,7 +87,7 @@ async def _join(
         if "/start" in e.detail:
             return "Сначала войдите в Nexora: /start", None, True
         return (
-            f"❌ Группы <b>{escape(group_code)}</b> нет в расписании Политеха.\n\n"
+            f"{ic('warn')} Группы <b>{escape(group_code)}</b> нет в расписании Политеха.\n\n"
             "Проверьте номер на rasp.dmami.ru и напишите ещё раз. Передумали — /cancel",
             None,
             False,
@@ -101,7 +103,7 @@ async def _join(
     moved = "\n\nВаши личные события переехали вместе с вами." if switch else ""
     if student.role == "starosta" and student.verified:
         text = (
-            f"🎉 Группа <b>{escape(code)}</b> создана, вы — староста.\n\n"
+            f"{ic('headman')} Группа <b>{escape(code)}</b> создана, вы — староста.\n\n"
             "Что дальше:\n"
             "1. Позовите одногруппников: пусть напишут боту номер группы.\n"
             "2. Их заявки придут вам — подтвердите на сайте в Настройках → Группа "
@@ -113,7 +115,7 @@ async def _join(
         text = f"Вы уже в группе <b>{escape(code)}</b>. Расписание — /schedule"
     else:
         text = (
-            f"✅ Заявка в группу <b>{escape(code)}</b> отправлена старосте.\n\n"
+            f"{ic('done')} Заявка в группу <b>{escape(code)}</b> отправлена старосте.\n\n"
             "Расписание уже доступно: /schedule. Остальное откроется, когда староста "
             f"подтвердит заявку.{moved}\n\n"
             "Как всё устроено — /guide"
@@ -144,7 +146,9 @@ async def process_group_input(message: Message, state: FSMContext) -> None:
         text, markup, done = await _join(tg_user.id, group_code)
     except Exception:
         logger.exception("Failed to join group")
-        await message.answer("❌ Не получилось. Попробуйте ещё раз или напишите в поддержку.")
+        await message.answer(
+            f"{ic('warn')} Не получилось. Попробуйте ещё раз или напишите в поддержку."
+        )
         return
     if done:
         await state.clear()
@@ -171,7 +175,7 @@ async def callback_settings_webapp(callback: CallbackQuery) -> None:
     """Handle Mini App callback."""
     await callback.answer()
     await callback.message.answer(  # type: ignore[union-attr]
-        "🌐 <b>Mini App</b>\n\n"
+        f"{ic('web')} <b>Mini App</b>\n\n"
         "Полный функционал доступен в Mini App.\n\n"
         "Там можно:\n"
         "• Управлять расписанием\n"
