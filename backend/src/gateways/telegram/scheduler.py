@@ -13,6 +13,7 @@ from apscheduler.triggers.cron import CronTrigger
 
 from src.core.models.notification import NotificationType
 from src.core.services import notify_prefs as np
+from src.gateways.telegram import screen
 from src.shared.emoji import icon_id
 
 logger = logging.getLogger(__name__)
@@ -344,6 +345,8 @@ async def _send_daily_digest(slot: str) -> None:
                     session, [s.id for s in recipients], [a.id for a in group_deadlines]
                 )
 
+                card_lessons = _card_lessons(day_schedule.entries)
+                images: dict[tuple[uuid.UUID, ...], bytes | None] = {}
                 dedup_id = f"{day.isoformat()}:{slot}"
                 for student in recipients:
                     identity = await identity_repo.get_user_telegram_identity(student.user_id)
@@ -365,13 +368,26 @@ async def _send_daily_digest(slot: str) -> None:
                     ):
                         continue
                     bot = bot or await get_bot()
+                    # у студентов одной группы дедлайны часто совпадают — картинку не перерисовываем
+                    key = tuple(
+                        a.id
+                        for a in group_deadlines
+                        if a.deadline
+                        and (not a.is_personal or a.author_id == student.user_id)
+                        and (student.id, a.id) not in done
+                    )
+                    if key not in images:
+                        images[key] = await _digest_image(
+                            day, today, group.code, card_lessons, deadlines, morning
+                        )
                     try:
-                        await bot.send_message(
-                            chat_id=int(identity.external_id),
-                            text=fmt(lessons, deadlines, today),
-                            parse_mode="HTML",
+                        await screen.send(
+                            bot,
+                            int(identity.external_id),
+                            fmt(lessons, deadlines, today),
+                            mute_keyboard(NotificationType.DIGEST),
+                            image=images[key],
                             disable_web_page_preview=True,
-                            reply_markup=mute_keyboard(NotificationType.DIGEST),
                         )
                     except Exception as e:
                         logger.warning(
@@ -403,6 +419,68 @@ async def _done_pairs(
         )
     )
     return {(r.student_id, r.assignment_id) for r in rows.all()}
+
+
+def _card_lessons(entries: list[Any]) -> list[Any]:
+    from src.gateways.telegram import cards
+
+    seen: set[tuple[Any, str, str | None]] = set()
+    out = []
+    for e in sorted(entries, key=lambda x: x.start_time):
+        subject = e.subject.name if e.subject else "Пара"
+        place = e.room or e.location
+        if (e.start_time, subject, place) in seen:
+            continue
+        seen.add((e.start_time, subject, place))
+        out.append(
+            cards.CardLesson(
+                start=e.start_time,
+                end=e.end_time,
+                subject=subject,
+                kind=e.lesson_type if e.lesson_type != "custom" else None,
+                place=place,
+                teacher=e.teacher,
+                online=bool(getattr(e, "external_link", None)),
+            )
+        )
+    return out
+
+
+async def _digest_image(
+    day: Any, today: Any, group_code: str, lessons: list[Any], deadlines: list[Any], morning: bool
+) -> bytes | None:
+    """Картинка сводки; не вышло — сводка уйдёт текстом."""
+    import asyncio
+
+    from src.core.services import daily_digest as dd
+    from src.gateways.telegram import cards
+    from src.gateways.telegram.handlers.schedule import MONTHS_GEN, WEEKDAY_NAMES
+
+    def local_day(dt: datetime) -> Any:
+        return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).astimezone(MOSCOW_TZ).date()
+
+    shown = sorted(deadlines, key=lambda d: d.deadline)[: dd.DEADLINE_MAX]
+    try:
+        return await asyncio.to_thread(
+            cards.day_card,
+            WEEKDAY_NAMES.get(day.isoweekday(), ""),
+            f"{day.day} {MONTHS_GEN[day.month - 1]}",
+            group_code,
+            lessons,
+            [
+                cards.CardDeadline(
+                    when=dd.deadline_when(d.deadline, today),
+                    title=d.title,
+                    subject=d.subject,
+                    hot=local_day(d.deadline) <= today,
+                )
+                for d in shown
+            ],
+            eyebrow="Сегодня" if morning else "Завтра",
+        )
+    except Exception:
+        logger.exception("digest card failed")
+        return None
 
 
 def _digest_job(slot: str) -> Job:

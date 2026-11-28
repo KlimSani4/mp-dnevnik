@@ -19,6 +19,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from src.core.models.notification import NotificationType as T
 from src.core.services import class_reminder as cr
 from src.core.services import notify_prefs as np
+from src.gateways.telegram import screen
 from src.gateways.telegram.deps import get_session
 from src.shared.emoji import ic, icon_id
 
@@ -270,7 +271,7 @@ async def on_wizard(callback: CallbackQuery, callback_data: WizCb) -> None:
         if isinstance(callback.message, Message):
             await _drop_button(callback.message, callback.data or "")
             text, kb = wizard_mode()
-            await callback.message.answer(text, reply_markup=kb)
+            await screen.answer(callback.message, text, kb, cover="notify")
         return
     elif step == "mode" and value in np.PRESETS:
         await save_prefs(tg_id, np.PRESETS[value])
@@ -410,7 +411,7 @@ async def cmd_notify(message: Message) -> None:
         await message.answer("Сначала войдите в Nexora: /start")
         return
     text, kb = settings_view(p) if np.is_setup_done(p.settings) else wizard_mode()
-    await message.answer(text, reply_markup=kb)
+    await screen.answer(message, text, kb, cover="notify")
 
 
 # ─── Кнопки под уведомлениями ───
@@ -507,14 +508,4 @@ async def _drop_button(message: Message, data: str) -> None:
 
 
 async def _show(callback: CallbackQuery, text: str, markup: InlineKeyboardMarkup) -> None:
-    """Обновить сообщение на месте; если его уже нельзя править — прислать новое."""
-    msg = callback.message
-    if isinstance(msg, Message):
-        try:
-            await msg.edit_text(text, reply_markup=markup)
-            return
-        except TelegramBadRequest as e:
-            if "not modified" in str(e):
-                return
-            logger.debug("edit_text failed, sending new message", exc_info=True)
-    await callback.bot.send_message(callback.from_user.id, text, reply_markup=markup)  # type: ignore[union-attr]
+    await screen.show(callback, text, markup, cover="notify")

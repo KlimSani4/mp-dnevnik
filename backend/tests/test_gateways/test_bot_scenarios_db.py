@@ -82,3 +82,22 @@ async def test_wizard_quiet_path_is_two_steps(sim: BotSim) -> None:
     assert "<b>Сводка</b> · выключена" in done
     await u.send("/start")
     assert "Настроить уведомления" not in " ".join(u.last().buttons())
+
+
+async def test_screens_are_cards_that_change_in_place(sim: BotSim) -> None:
+    """/start — картинка с подписью; переходы меняют картинку и подпись в том же сообщении."""
+    u = sim.user(1003, "Вера")
+    await u.send("/start")
+    home = u.last()
+    home_id, home_photo = home.id, home.photo
+    assert home_photo and "Укажите группу" in home.text
+
+    await u.press("Как это работает")
+    guide = u.last()
+    assert guide.id == home_id, "экран меняется на месте, а не новым сообщением"
+    assert guide.photo != home_photo and "Как работает Nexora" in guide.text
+
+    cover = guide.photo
+    await u.press("Расписание")
+    assert u.last().id == home_id and u.last().photo == cover  # тот же раздел — та же обложка
+    assert "<b>Расписание</b>" in u.last().text

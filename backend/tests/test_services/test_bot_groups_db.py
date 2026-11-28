@@ -22,10 +22,25 @@ from sqlalchemy.ext.asyncio import (
 from src.core.models.base import Base
 from src.core.models.group import Group, Student, StudentRole
 from src.core.models.user import Identity, User
+from src.gateways.telegram import screen
 from src.gateways.telegram.handlers import callbacks, guide, settings, start
 from tests.conftest import TEST_DATABASE_URL
 
 RASP = {"241-327", "241-3211"}
+
+
+@pytest.fixture(autouse=True)
+def text_screens(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Здесь проверяем логику групп, а не картинки: экраны уходят обычным текстом."""
+
+    async def answer(message: Any, text: str, reply_markup: Any = None, **_: Any) -> Any:
+        return await message.answer(text, reply_markup=reply_markup)
+
+    async def show(callback: Any, text: str, reply_markup: Any = None, **_: Any) -> None:
+        await callback.message.edit_text(text, reply_markup=reply_markup)
+
+    monkeypatch.setattr(screen, "answer", answer)
+    monkeypatch.setattr(screen, "show", show)
 
 
 @pytest.fixture

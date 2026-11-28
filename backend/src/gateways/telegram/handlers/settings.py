@@ -8,6 +8,7 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from src.gateways.telegram import screen
 from src.gateways.telegram.deps import get_session
 from src.gateways.telegram.ui import button
 from src.shared.emoji import ic
@@ -82,15 +83,14 @@ async def cmd_settings(message: Message) -> None:
     if not user:
         return
     text, keyboard = await settings_view(user.id, user.first_name)
-    await message.answer(text, reply_markup=keyboard)
+    await screen.answer(message, text, keyboard, cover="settings")
 
 
 @router.callback_query(F.data == "settings:menu")
 async def callback_settings_menu(callback: CallbackQuery) -> None:
     await callback.answer()
     text, keyboard = await settings_view(callback.from_user.id, callback.from_user.first_name)
-    if isinstance(callback.message, Message):
-        await callback.message.edit_text(text, reply_markup=keyboard)
+    await screen.show(callback, text, keyboard, cover="settings")
 
 
 # ─── Выход из группы (#157) ───
@@ -110,8 +110,10 @@ async def callback_leave_ask(callback: CallbackQuery) -> None:
             "\n\nВы староста. Роль перейдёт заместителю, если он есть; "
             "иначе нового старосту назначит модератор."
         )
-    await callback.message.edit_text(
-        f"Выйти из группы <b>{escape(code)}</b>?\n\n"
+    await screen.show(
+        callback,
+        cover="settings",
+        text=f"Выйти из группы <b>{escape(code)}</b>?\n\n"
         "Пропадут ваши отметки заданий, прогресс по предметам и правки пар этой группы. "
         "Личные события останутся. Вернуться можно, но заново через заявку старосте."
         f"{warn}",
@@ -149,8 +151,10 @@ async def callback_leave_confirm(callback: CallbackQuery) -> None:
         return
     await callback.answer("Вы вышли из группы")
     if isinstance(callback.message, Message):
-        await callback.message.edit_text(
-            f"Вы вышли из группы <b>{escape(code)}</b>.\n\n"
+        await screen.show(
+            callback,
+            cover="group",
+            text=f"Вы вышли из группы <b>{escape(code)}</b>.\n\n"
             "Чтобы вступить в другую — /settings → «Указать группу».",
             reply_markup=InlineKeyboardMarkup(
                 inline_keyboard=[

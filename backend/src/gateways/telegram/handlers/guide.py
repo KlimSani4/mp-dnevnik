@@ -10,6 +10,7 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
+from src.gateways.telegram import screen
 from src.gateways.telegram.ui import button
 from src.shared.emoji import ic
 
@@ -122,7 +123,7 @@ def section_keyboard(key: str) -> InlineKeyboardMarkup:
 
 @router.message(Command("guide"))
 async def cmd_guide(message: Message) -> None:
-    await message.answer(INTRO, reply_markup=menu_keyboard())
+    await screen.answer(message, INTRO, menu_keyboard(), cover="guide")
 
 
 @router.callback_query(F.data.startswith("guide:"))
@@ -132,6 +133,6 @@ async def callback_guide(callback: CallbackQuery) -> None:
     if not isinstance(callback.message, Message):
         return
     if key == "menu":
-        await callback.message.edit_text(INTRO, reply_markup=menu_keyboard())
+        await screen.show(callback, INTRO, menu_keyboard(), cover="guide")
     elif key in _BY_KEY:
-        await callback.message.edit_text(_BY_KEY[key][2], reply_markup=section_keyboard(key))
+        await screen.show(callback, _BY_KEY[key][2], section_keyboard(key), cover="guide")

@@ -10,6 +10,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from src.core.services.group import GroupService
+from src.gateways.telegram import screen
 from src.gateways.telegram.deps import get_session
 from src.gateways.telegram.handlers.notify import wizard_button
 from src.gateways.telegram.ui import button
@@ -30,13 +31,15 @@ async def callback_settings_group(callback: CallbackQuery, state: FSMContext) ->
     """Попросить номер группы."""
     await callback.answer()
     await state.set_state(GroupSelection.waiting_for_group)
-    await callback.message.answer(  # type: ignore[union-attr]
-        f"{ic('group')} <b>Ваша группа</b>\n\n"
+    await screen.answer(
+        callback.message,  # type: ignore[arg-type]
+        cover="group",
+        text=f"{ic('group')} <b>Ваша группа</b>\n\n"
         "Напишите номер, как в расписании Политеха: например, <code>241-327</code> "
         "или <code>24А-431</code>.\n\n"
         "• Если группа уже есть в Nexora — отправим заявку старосте.\n"
         "• Если вы первый из группы — создадим её, а вы станете старостой.\n\n"
-        "Передумали — /cancel"
+        "Передумали — /cancel",
     )
 
 
@@ -152,7 +155,7 @@ async def process_group_input(message: Message, state: FSMContext) -> None:
         return
     if done:
         await state.clear()
-    await message.answer(text, reply_markup=markup)
+    await screen.answer(message, text, markup, cover="group")
 
 
 @router.callback_query(F.data.startswith("group:switch:"))
@@ -166,8 +169,7 @@ async def callback_switch_group(callback: CallbackQuery) -> None:
         await callback.answer("Не получилось. Попробуйте ещё раз.", show_alert=True)
         return
     await callback.answer()
-    if isinstance(callback.message, Message):
-        await callback.message.edit_text(text, reply_markup=markup)
+    await screen.show(callback, text, markup, cover="group")
 
 
 @router.callback_query(F.data == "settings:webapp")

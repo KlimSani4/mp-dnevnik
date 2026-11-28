@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
@@ -25,17 +26,22 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.base import BaseSession
 from aiogram.methods import (
     AnswerCallbackQuery,
+    EditMessageCaption,
+    EditMessageMedia,
     EditMessageReplyMarkup,
     EditMessageText,
     GetMe,
     SendMessage,
+    SendPhoto,
     TelegramMethod,
 )
 from aiogram.types import (
+    BufferedInputFile,
     CallbackQuery,
     Chat,
     InlineKeyboardMarkup,
     Message,
+    PhotoSize,
     Update,
     User,
 )
@@ -58,9 +64,10 @@ def _dispatcher() -> Dispatcher:
 @dataclass
 class Shown:
     id: int
-    text: str
+    text: str  # у фото — подпись
     markup: InlineKeyboardMarkup | None
     edits: int = 0
+    photo: str | None = None  # file_id картинки; одинаковые картинки — одинаковый id
 
     def buttons(self) -> list[str]:
         if not self.markup:
@@ -68,7 +75,7 @@ class Shown:
         return [b.text for row in self.markup.inline_keyboard for b in row]
 
     def render(self) -> str:
-        out = self.text
+        out = f"[картинка {self.photo}]\n{self.text}" if self.photo else self.text
         if self.markup:
             rows = [" | ".join(f"[{b.text}]" for b in row) for row in self.markup.inline_keyboard]
             out += "\n" + "\n".join(rows)
@@ -116,6 +123,30 @@ class FakeSession(BaseSession):
             )
             chat.messages[mid] = Shown(mid, method.text, markup)
             return self.sim.message(int(method.chat_id), mid, method.text, markup)
+        if isinstance(method, SendPhoto):
+            chat = self.sim.chat(int(method.chat_id))
+            mid = next(self.sim.ids)
+            markup = (
+                method.reply_markup
+                if isinstance(method.reply_markup, InlineKeyboardMarkup)
+                else None
+            )
+            shown = Shown(mid, method.caption or "", markup, photo=_file_id(method.photo))
+            chat.messages[mid] = shown
+            return self.sim.shown_message(int(method.chat_id), shown)
+        if isinstance(method, EditMessageMedia):
+            chat = self.sim.chat(int(method.chat_id or 0))
+            shown = chat.messages[int(method.message_id or 0)]
+            shown.photo = _file_id(method.media.media)
+            shown.text = method.media.caption or ""
+            shown.markup, shown.edits = method.reply_markup, shown.edits + 1
+            return self.sim.shown_message(int(method.chat_id or 0), shown)
+        if isinstance(method, EditMessageCaption):
+            chat = self.sim.chat(int(method.chat_id or 0))
+            shown = chat.messages[int(method.message_id or 0)]
+            shown.text = method.caption or ""
+            shown.markup, shown.edits = method.reply_markup, shown.edits + 1
+            return self.sim.shown_message(int(method.chat_id or 0), shown)
         if isinstance(method, EditMessageText):
             chat = self.sim.chat(int(method.chat_id or 0))
             shown = chat.messages[int(method.message_id or 0)]
@@ -135,6 +166,12 @@ class FakeSession(BaseSession):
                 self.sim.last_user_chat().alerts.append((method.text, bool(method.show_alert)))
             return True
         return True
+
+
+def _file_id(photo: Any) -> str:
+    if isinstance(photo, BufferedInputFile):
+        return "img-" + hashlib.sha1(photo.data).hexdigest()[:10]
+    return str(photo)
 
 
 class BotSim:
@@ -167,6 +204,21 @@ class BotSim:
             from_user=BOT_USER,
             text=text,
             reply_markup=markup,
+        ).as_(self.bot)
+
+    def shown_message(self, chat_id: int, shown: Shown) -> Message:
+        if not shown.photo:
+            return self.message(chat_id, shown.id, shown.text, shown.markup)
+        return Message(
+            message_id=shown.id,
+            date=datetime.now(tz=UTC),
+            chat=Chat(id=chat_id, type="private"),
+            from_user=BOT_USER,
+            caption=shown.text,
+            photo=[
+                PhotoSize(file_id=shown.photo, file_unique_id=shown.photo, width=1280, height=520)
+            ],
+            reply_markup=shown.markup,
         ).as_(self.bot)
 
     def user(self, tg_id: int, first_name: str, username: str | None = None) -> SimUser:
@@ -218,7 +270,7 @@ class SimUser:
             id=str(next(self.sim.ids)),
             from_user=self.tg,
             chat_instance="sim",
-            message=self.sim.message(self.tg.id, message.id, message.text, message.markup),
+            message=self.sim.shown_message(self.tg.id, message),
             data=button.callback_data,
         )
         await self.sim.feed(
