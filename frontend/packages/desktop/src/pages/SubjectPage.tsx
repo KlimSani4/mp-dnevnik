@@ -194,9 +194,10 @@ export function SubjectPage() {
                     <span className={clsx('block truncate', phase === 'past' ? 'text-surface-500 line-through decoration-surface-300' : 'text-surface-700 dark:text-surface-200')}>
                       {[slot.lesson_type, slot.room || slot.location, slot.teacher].filter(Boolean).join(' · ')}
                     </span>
-                    {(slot.date_from || slot.date_to || slot.week_parity) && (
+                    {(slot.date_from || slot.date_to || slot.week_parity || slot.subgroup) && (
                       <span className="block text-xs tabular-nums text-surface-400">
                         {[
+                          slot.subgroup && t('subjects.subgroup', { n: slot.subgroup }),
                           period(slot.date_from, slot.date_to),
                           slot.week_parity && t(slot.week_parity === 'even' ? 'subjects.weekEven' : 'subjects.weekOdd'),
                           phase === 'past' && t('subjects.slotPast'),

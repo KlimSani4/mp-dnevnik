@@ -69,10 +69,12 @@ class AssignmentService:
         subject = await self.subject_repo.get(data.subject_id)
         if not subject:
             raise NotFoundError("Subject not found")
+        # Задание на вариант по подгруппе («… 1 п/г») — к базовому предмету (#170)
+        subject_id = subject.parent_id or subject.id
 
         assignment = await self.assignment_repo.create(
             group_id=data.group_id,
-            subject_id=data.subject_id,
+            subject_id=subject_id,
             title=data.title,
             description=data.description,
             deadline=data.deadline,

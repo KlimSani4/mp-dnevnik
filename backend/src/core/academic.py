@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 
@@ -53,3 +54,13 @@ def course_of(semester: int) -> int:
 
 def is_autumn(semester: int) -> bool:
     return semester % 2 == 1
+
+
+def semesters_span(group_code: str, days: Iterable[date]) -> tuple[int, int] | None:
+    """Первый и последний семестр группы, в которые попадают даты (#170).
+
+    Даты — из расписания предмета (период пар), дедлайны заданий, очереди.
+    Даты до поступления или за пределами 12 семестров не считаются.
+    """
+    sems = {t.semester for d in days if (t := term_for(group_code, d)) is not None}
+    return (min(sems), max(sems)) if sems else None

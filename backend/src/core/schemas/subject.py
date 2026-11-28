@@ -127,6 +127,7 @@ class ScheduleSlot(BaseModel):
     date_from: date | None = None
     date_to: date | None = None
     week_parity: str | None = None  # odd / even — через неделю
+    subgroup: int | None = None  # пара подгруппы («1 п/г»), #170
 
 
 class LectureLink(BaseModel):
