@@ -13,8 +13,10 @@ import {
   useModerationStats,
   useModerators,
   useReviewTeacherApplication,
+  useRevokeTeacher,
   useSupportRequests,
   useTeacherApplications,
+  useTeachers,
   useUpdateSupportRequest,
 } from '@nexora/shared'
 import type { SupportRequest, SupportStatus } from '@nexora/shared'
@@ -487,12 +489,28 @@ function SupportItem({ request }: { request: SupportRequest }) {
 /* ─── Заявки преподавателей ─── */
 
 function TeachersTab() {
+  const { t } = useT()
+  return (
+    <div className="space-y-8">
+      <section>
+        <h2 className="mb-3 text-sm font-semibold text-surface-900 dark:text-surface-50">{t('mod.teachers.applications')}</h2>
+        <TeacherApplications />
+      </section>
+      <section>
+        <h2 className="mb-3 text-sm font-semibold text-surface-900 dark:text-surface-50">{t('mod.teachers.list')}</h2>
+        <TeacherList />
+      </section>
+    </div>
+  )
+}
+
+function TeacherApplications() {
   const { t, locale } = useT()
   const { data, isLoading } = useTeacherApplications('pending')
   const review = useReviewTeacherApplication()
 
   if (isLoading) return <p className="text-sm text-surface-400">{t('common.loading')}</p>
-  if (!data?.length) return <p className="text-sm text-surface-400 py-10 text-center">{t('mod.teachers.empty')}</p>
+  if (!data?.length) return <p className="text-sm text-surface-400">{t('mod.teachers.empty')}</p>
 
   return (
     <div className="space-y-3">
@@ -518,6 +536,74 @@ function TeachersTab() {
           </div>
         </Card>
       ))}
+    </div>
+  )
+}
+
+/** Все преподаватели платформы: поиск и снятие роли с подтверждением. */
+function TeacherList() {
+  const { t, locale } = useT()
+  const { data, isLoading } = useTeachers()
+  const revoke = useRevokeTeacher()
+  const [q, setQ] = useState('')
+  const [confirmId, setConfirmId] = useState<string | null>(null)
+
+  if (isLoading) return <p className="text-sm text-surface-400">{t('common.loading')}</p>
+  if (!data?.length) return <p className="text-sm text-surface-400">{t('mod.teachers.none')}</p>
+
+  const needle = q.trim().toLowerCase()
+  const shown = needle
+    ? data.filter((x) => [x.full_name, x.display_name, x.department].some((v) => v?.toLowerCase().includes(needle)))
+    : data
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-3">
+        <div className="w-full max-w-sm">
+          <SearchInput value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('mod.teachers.search')} />
+        </div>
+        <span className="text-xs text-surface-400 tabular-nums">{t('mod.teachers.count', { n: data.length })}</span>
+      </div>
+      {shown.length === 0 ? (
+        <p className="text-sm text-surface-400">{t('mod.teachers.notFound')}</p>
+      ) : (
+        <Card padding="none" className="divide-y divide-surface-100 overflow-hidden dark:divide-surface-700">
+          {shown.map((x) => (
+            <div key={x.id} className="flex items-center gap-3 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-medium text-surface-900 dark:text-surface-50">
+                  {x.full_name || x.display_name || '—'}
+                </div>
+                <div className="truncate text-xs text-surface-500 dark:text-surface-400">
+                  {[
+                    x.department,
+                    x.full_name && x.display_name !== x.full_name ? x.display_name : null,
+                    x.approved_at ? t('mod.teachers.since', { date: format(new Date(x.approved_at), 'd MMM yyyy', { locale }) }) : null,
+                  ].filter(Boolean).join(' · ')}
+                </div>
+              </div>
+              {confirmId === x.id ? (
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="text-xs text-surface-500">{t('mod.teachers.revokeAsk')}</span>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={revoke.isPending}
+                    onClick={() => revoke.mutate(x.id, { onSettled: () => setConfirmId(null) })}
+                  >
+                    {t('mod.teachers.revokeYes')}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setConfirmId(null)}>{t('groupLeave.cancel')}</Button>
+                </div>
+              ) : (
+                <Button size="sm" variant="ghost" icon={<Icon name="x" size={14} />} onClick={() => setConfirmId(x.id)}>
+                  {t('mod.teachers.revoke')}
+                </Button>
+              )}
+            </div>
+          ))}
+        </Card>
+      )}
     </div>
   )
 }
@@ -621,6 +707,7 @@ const ACTION_LABELS: Record<string, MessageKey> = {
   support_replied: 'mod.audit.support_replied',
   support_status_changed: 'mod.audit.support_status_changed',
   teacher_approved: 'mod.audit.teacher_approved',
+  teacher_revoked: 'mod.audit.teacher_revoked',
   teacher_rejected: 'mod.audit.teacher_rejected',
   student_verified_by_moderator: 'mod.audit.student_verified_by_moderator',
   student_rejected_by_moderator: 'mod.audit.student_rejected_by_moderator',

@@ -48,6 +48,7 @@ import type {
   MyTeacherApplication,
   TeacherApplicationCreate,
   Moderator,
+  Teacher,
   AuditEntry,
   GroupOverview,
   QueueCreateRequest,
@@ -285,6 +286,12 @@ export function createModerationApi(client: ApiClient) {
     },
     rejectTeacher(id: string) {
       return client.post<TeacherApplication>(`/moderation/teacher-applications/${id}/reject`)
+    },
+    getTeachers() {
+      return client.get<Teacher[]>('/moderation/teachers')
+    },
+    revokeTeacher(userId: string) {
+      return client.delete<void>(`/moderation/teachers/${userId}`)
     },
     getModerators() {
       return client.get<Moderator[]>('/moderation/moderators')

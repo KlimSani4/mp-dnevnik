@@ -18,6 +18,7 @@ from datetime import UTC, date, datetime, timedelta
 from html import escape
 from typing import TYPE_CHECKING
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core import activity
@@ -45,6 +46,7 @@ from src.core.schemas.moderation import (
     ModeratorResponse,
     SupportRequestUpdate,
     TeacherApplicationCreate,
+    TeacherResponse,
     TopGroup,
 )
 from src.shared.exceptions import ConflictError, NotFoundError, ValidationError
@@ -64,6 +66,7 @@ MODERATION_ACTIONS = [
     "support_status_changed",
     "teacher_approved",
     "teacher_rejected",
+    "teacher_revoked",
     # Действия модератора в чужих группах на правах старосты (#150)
     "student_verified_by_moderator",
     "student_rejected_by_moderator",
@@ -267,6 +270,61 @@ class ModerationService:
             else "Заявка преподавателя отклонена. Если это ошибка, напишите в поддержку.",
         )
         return app
+
+    # ─── Преподаватели ───
+
+    async def list_teachers(self) -> list[TeacherResponse]:
+        """Пользователи с ролью преподавателя; ФИО и кафедра — из последней одобренной заявки."""
+        latest = (
+            select(
+                TeacherApplication.user_id,
+                TeacherApplication.full_name,
+                TeacherApplication.department,
+                TeacherApplication.reviewed_at,
+            )
+            .where(TeacherApplication.status == ApplicationStatus.APPROVED)
+            .distinct(TeacherApplication.user_id)
+            .order_by(
+                TeacherApplication.user_id, TeacherApplication.reviewed_at.desc().nulls_last()
+            )
+            .subquery()
+        )
+        rows = (
+            await self.session.execute(
+                select(User, latest.c.full_name, latest.c.department, latest.c.reviewed_at)
+                .outerjoin(latest, latest.c.user_id == User.id)
+                .where(User.is_teacher.is_(True))
+            )
+        ).all()
+        out = [
+            TeacherResponse(
+                id=u.id,
+                display_name=u.display_name,
+                full_name=full_name,
+                department=department,
+                approved_at=approved_at,
+            )
+            for u, full_name, department, approved_at in rows
+        ]
+        return sorted(out, key=lambda x: (x.full_name or x.display_name or "").lower())
+
+    async def revoke_teacher(self, user_id: uuid.UUID, *, moderator: User) -> None:
+        """Снять роль преподавателя. Аккаунт остаётся, можно подать заявку снова."""
+        user = await self.session.get(User, user_id)
+        if not user or not user.is_teacher:
+            raise NotFoundError("Teacher not found")
+        user.is_teacher = False
+        await self.audit_repo.log(
+            "teacher_revoked",
+            user_id=moderator.id,
+            resource="user",
+            resource_id=str(user_id),
+        )
+        await self.session.commit()
+        await self._notify(
+            user_id,
+            "Роль преподавателя в Nexora снята модератором. Если это ошибка, напишите в поддержку.",
+        )
 
     # ─── Модераторы и журнал (только чтение) ───
 

@@ -99,6 +99,16 @@ class ModeratorResponse(BaseModel):
     granted_at: datetime | None
 
 
+class TeacherResponse(BaseModel):
+    """Преподаватель платформы: пользователь с ролью и данные из одобренной заявки."""
+
+    id: uuid.UUID
+    display_name: str | None
+    full_name: str | None = None
+    department: str | None = None
+    approved_at: datetime | None = None
+
+
 class AuditEntryResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

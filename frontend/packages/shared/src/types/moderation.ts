@@ -56,6 +56,15 @@ export interface Moderator {
   granted_at: string | null
 }
 
+/** Преподаватель платформы: ФИО и кафедра — из одобренной заявки */
+export interface Teacher {
+  id: string
+  display_name: string | null
+  full_name: string | null
+  department: string | null
+  approved_at: string | null
+}
+
 export interface AuditEntry {
   id: string
   action: string

@@ -18,6 +18,7 @@ from src.core.schemas.moderation import (
     SupportRequestResponse,
     SupportRequestUpdate,
     TeacherApplicationResponse,
+    TeacherResponse,
 )
 from src.core.services.moderation import ModerationService
 
@@ -85,6 +86,18 @@ async def reject_application(
         application_id, approve=False, moderator=moderator
     )
     return TeacherApplicationResponse.model_validate(app)
+
+
+@router.get("/teachers", response_model=list[TeacherResponse])
+async def list_teachers(db: DBSession) -> list[TeacherResponse]:
+    """Все преподаватели платформы."""
+    return await ModerationService(db).list_teachers()
+
+
+@router.delete("/teachers/{user_id}", status_code=204)
+async def revoke_teacher(user_id: uuid.UUID, moderator: ModeratorUser, db: DBSession) -> None:
+    """Снять роль преподавателя. Пишется в журнал, пользователю — сообщение в Telegram."""
+    await ModerationService(db).revoke_teacher(user_id, moderator=moderator)
 
 
 @router.get("/moderators", response_model=list[ModeratorResponse])
