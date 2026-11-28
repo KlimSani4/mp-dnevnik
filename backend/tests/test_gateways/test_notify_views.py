@@ -68,9 +68,9 @@ def test_everything_off_reads_plainly() -> None:
 def test_quiet_choice_marks_current() -> None:
     _, kb = n.settings_view(n.Prefs({}, {"notify": {"quiet": "0-9"}}))
     labels = _texts(kb)
-    assert "· 00–09 ·" in labels
-    assert "23–08" in labels
-    assert "без тишины" in labels
+    assert "· Тишина 00–09 ·" in labels
+    assert "Тишина 23–08" in labels
+    assert "Без тишины" in labels
 
 
 def test_wizard_step_counter() -> None:

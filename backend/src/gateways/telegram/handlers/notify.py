@@ -255,7 +255,14 @@ async def on_wizard(callback: CallbackQuery, callback_data: WizCb) -> None:
         if await load_prefs(tg_id) is None:
             await callback.answer("Сначала войдите через /start", show_alert=True)
             return
-        view = wizard_mode()
+        # Мастер — отдельным сообщением: сообщение с кнопкой (например, «заявка отправлена»)
+        # должно остаться в чате как было, только без уже нажатой кнопки.
+        await callback.answer()
+        if isinstance(callback.message, Message):
+            await _drop_button(callback.message, callback.data or "")
+            text, kb = wizard_mode()
+            await callback.message.answer(text, reply_markup=kb)
+        return
     elif step == "mode" and value in np.PRESETS:
         await save_prefs(tg_id, np.PRESETS[value])
         p = await load_prefs(tg_id)
@@ -327,7 +334,7 @@ def settings_view(p: Prefs) -> tuple[str, InlineKeyboardMarkup]:
     rows.append(
         [
             _choice(
-                "без тишины" if q == "off" else np.format_quiet(q).replace(":00", ""),
+                "Без тишины" if q == "off" else "Тишина " + np.format_quiet(q).replace(":00", ""),
                 _set("quiet", q),
                 q == p.quiet,
             )
@@ -473,6 +480,21 @@ async def on_done(callback: CallbackQuery, callback_data: DoneCb) -> None:
             f"{callback.message.html_text}\n\n<i>Сдано, ждёт проверки. Больше не напомню.</i>",
             reply_markup=None,
         )
+
+
+async def _drop_button(message: Message, data: str) -> None:
+    """Убрать из сообщения нажатую кнопку, остальные оставить."""
+    markup = message.reply_markup
+    if not isinstance(markup, InlineKeyboardMarkup):
+        return
+    rows = [[b for b in row if b.callback_data != data] for row in markup.inline_keyboard]
+    rows = [row for row in rows if row]
+    try:
+        await message.edit_reply_markup(
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+        )
+    except TelegramBadRequest:
+        logger.debug("edit_reply_markup failed", exc_info=True)
 
 
 async def _show(callback: CallbackQuery, text: str, markup: InlineKeyboardMarkup) -> None:
