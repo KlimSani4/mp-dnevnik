@@ -54,6 +54,11 @@ class Subject(Base, UUIDMixin):
     last_semester: Mapped[int | None] = mapped_column(Integer)
     # Ссылка на таблицу с оценками (Google Sheets и т.п.), ставит ведущий (#165)
     grades_url: Mapped[str | None] = mapped_column(String(512))
+    # Вариант по подгруппе («… 1 п/г») → базовый предмет (#170). В «Предметах»
+    # показывается только базовый, в расписании — вариант, как в rasp.
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("subjects.id", ondelete="SET NULL"), index=True
+    )
 
     # Relationships
     group: Mapped["Group | None"] = relationship("Group", back_populates="subjects")

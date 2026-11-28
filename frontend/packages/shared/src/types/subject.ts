@@ -95,6 +95,8 @@ export interface SubjectScheduleSlot {
   date_to?: string | null
   /** odd / even — пара через неделю */
   week_parity?: 'odd' | 'even' | null
+  /** Пара подгруппы («1 п/г»), #170 */
+  subgroup?: number | null
 }
 
 export interface SubjectLectureLink {

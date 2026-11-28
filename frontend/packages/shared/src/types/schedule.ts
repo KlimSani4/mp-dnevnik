@@ -8,6 +8,8 @@ export interface Subject {
   short_name: string | null
   group_id: string | null
   is_custom: boolean
+  /** Вариант по подгруппе («… 1 п/г») → базовый предмет (#170) */
+  parent_id?: string | null
 }
 
 export interface ScheduleOverride {

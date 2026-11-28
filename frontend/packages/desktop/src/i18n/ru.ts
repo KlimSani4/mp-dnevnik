@@ -481,6 +481,7 @@ export const ru = {
   'subjects.kindPlural.test': 'Контрольные',
   'subjects.kindPlural.coursework': 'Курсовые',
   'subjects.kindPlural.other': 'Другое',
+  'subjects.subgroup': '{n} п/г',
   // roles
   'roles.deputy': 'Зам',
   'roles.starosta': 'Староста',

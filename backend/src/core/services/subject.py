@@ -48,6 +48,7 @@ from src.core.schemas.subject import (
     TagCount,
     TagView,
 )
+from src.core.subgroups import split_subgroup
 from src.shared.exceptions import AuthorizationError, NotFoundError
 
 
@@ -112,8 +113,11 @@ def _in_semester(item_semester: int | None, selected: int | None) -> bool:
 
 
 def _subject_in_semester(subject: Subject, selected: int | None) -> bool:
-    if selected is None or subject.first_semester is None:
+    if selected is None:
         return True
+    if subject.first_semester is None:
+        # Свой предмет — всегда; предмет группы без дат — только во «Всех семестрах» (#170)
+        return subject.is_custom
     last = subject.last_semester or subject.first_semester
     return subject.first_semester <= selected <= last
 
@@ -178,6 +182,8 @@ class SubjectService:
                     .where(
                         Subject.group_id == group.id,
                         or_(Subject.owner_id.is_(None), Subject.owner_id == user.id),
+                        # Варианты по подгруппам — внутри базового предмета (#170)
+                        Subject.parent_id.is_(None),
                     )
                     .order_by(Subject.name)
                 )
@@ -249,14 +255,32 @@ class SubjectService:
     async def _collect(
         self, subject_ids: list[uuid.UUID], viewer: Viewer, selected: int | None
     ) -> dict[str, Any]:
-        """Всё, что нужно для карточек и страниц предметов, одним набором запросов."""
+        """Всё, что нужно для карточек и страниц предметов, одним набором запросов.
+
+        Варианты по подгруппам («… 1 п/г») собираются в базовый предмет (#170).
+        """
         if not subject_ids:
             return {
                 "tasks": {},
                 "materials": {},
                 "entries": {},
                 "tags": {},
+                "subgroup": {},
             }
+        alias: dict[uuid.UUID, uuid.UUID] = {}
+        subgroup: dict[uuid.UUID, int] = {}
+        for cid, pid, cname in (
+            await self.session.execute(
+                select(Subject.id, Subject.parent_id, Subject.name).where(
+                    Subject.parent_id.in_(subject_ids)
+                )
+            )
+        ).all():
+            alias[cid] = pid
+            n = split_subgroup(cname)[1]
+            if n is not None:
+                subgroup[cid] = n
+        subject_ids = [*subject_ids, *alias]
         visible_m = or_(
             SubjectMaterial.status == ContentStatus.APPROVED,
             *([] if not viewer.is_host else [SubjectMaterial.status == ContentStatus.PENDING]),
@@ -311,7 +335,9 @@ class SubjectService:
             )
         ).all():
             if _in_semester(a.semester, selected):
-                tasks[a.subject_id].append(TaskRow(a, state or TaskState.TODO, points))
+                tasks[alias.get(a.subject_id, a.subject_id)].append(
+                    TaskRow(a, state or TaskState.TODO, points)
+                )
         authors: dict[uuid.UUID, str] = {}
         author_ids: set[uuid.UUID] = {m.author_id for m in materials if m.author_id}
         if author_ids:
@@ -325,7 +351,7 @@ class SubjectService:
         def by_subject(items: list[Any]) -> dict[uuid.UUID, list[Any]]:
             out: dict[uuid.UUID, list[Any]] = defaultdict(list)
             for it in items:
-                out[it.subject_id].append(it)
+                out[alias.get(it.subject_id, it.subject_id)].append(it)
             return out
 
         tags = (
@@ -345,6 +371,7 @@ class SubjectService:
             "materials": by_subject(materials),
             "entries": by_subject(list(entries)),
             "authors": authors,
+            "subgroup": subgroup,
         }
 
     def _required(self, viewer: Viewer, subject_id: uuid.UUID) -> int | None:
@@ -419,6 +446,11 @@ class SubjectService:
         self, subject_id: uuid.UUID, user: User, semester: int | None = None
     ) -> SubjectDetail:
         subject, viewer = await self._subject_viewer(subject_id, user)
+        if subject.parent_id is not None:
+            # Вариант по подгруппе открывается как базовый предмет (#170)
+            parent = await self.session.get(Subject, subject.parent_id)
+            if parent is not None:
+                subject = parent
         data = await self._collect([subject.id], viewer, semester)
         summary = self._summary(subject, viewer, data)
         authors: dict[uuid.UUID, str] = data.get("authors", {})
@@ -447,6 +479,7 @@ class SubjectService:
                     e.date_to,
                     e.week_parity,
                     e.lesson_type,
+                    e.subject_id,
                 ): ScheduleSlot(
                     weekday=e.weekday,
                     pair_number=e.pair_number,
@@ -460,11 +493,12 @@ class SubjectService:
                     date_from=_first_lesson(e),
                     date_to=_last_lesson(e),
                     week_parity=e.week_parity if e.week_parity in ("odd", "even") else None,
+                    subgroup=data["subgroup"].get(e.subject_id),
                 )
                 for e in entries
                 if e.weekday
             }.values(),
-            key=lambda s: (s.weekday, s.pair_number, s.date_from or date.min),
+            key=lambda s: (s.weekday, s.pair_number, s.date_from or date.min, s.subgroup or 0),
         )
         lectures: list[LectureLink] = []
         seen: set[str] = set()
@@ -649,6 +683,13 @@ async def mark_labs_passed(
     """
     if not labs:
         return 0
+    # Очередь могли открыть на паре подгруппы («… 1 п/г»): лабы живут у базового (#170)
+    subject = await session.get(Subject, subject_id)
+    base_id = subject.parent_id if subject and subject.parent_id else subject_id
+    family = [
+        base_id,
+        *(await session.execute(select(Subject.id).where(Subject.parent_id == base_id))).scalars(),
+    ]
     rows = (
         await session.execute(
             select(Assignment, Student.id)
@@ -657,7 +698,7 @@ async def mark_labs_passed(
                 (Student.group_id == Assignment.group_id) & (Student.user_id == user_id),
             )
             .where(
-                Assignment.subject_id == subject_id,
+                Assignment.subject_id.in_(family),
                 Assignment.kind == WorkKind.LAB,
                 Assignment.number.in_(labs),
                 or_(Assignment.is_personal.is_(False), Assignment.author_id == user_id),

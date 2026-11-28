@@ -300,6 +300,107 @@ async def test_import_marks_semesters(ctx: Ctx) -> None:
     assert ctx
 
 
+async def test_import_semesters_by_dates_and_subgroups(ctx: Ctx) -> None:
+    """Семестр — по периоду пар, а не по дню импорта; подгруппы — в базовый (#170)."""
+    from src.core.services.schedule import ScheduleService
+
+    c, ids, maker = ctx
+    today = subject_service.moscow_today()
+    cur = CURRENT
+    # Период текущего семестра: сентябрь–январь или февраль–август
+    if cur.autumn:
+        y = today.year if today.month >= 9 else today.year - 1
+        start, end = date(y, 9, 1), date(y + 1, 1, 15)
+    else:
+        start, end = date(today.year, 2, 9), date(today.year, 6, 30)
+    item = {
+        "weekday": 2,
+        "pair_number": 3,
+        "start_time": "12:20",
+        "end_time": "13:50",
+        "teacher": "Васильев Д. Б.",
+        "lesson_type": "Лабораторная работа",
+        "date_from": start.isoformat(),
+        "date_to": (end + timedelta(days=10)).isoformat(),  # хвост в следующий семестр
+    }
+    async with maker() as s:
+        n = await ScheduleService(s).import_schedule(
+            CODE,
+            [
+                item | {"subject": "Разработка мобильных приложений 1 п/г"},
+                item | {"subject": "Разработка мобильных приложений 2 п/г", "pair_number": 4},
+            ],
+        )
+    assert n == 2
+    async with maker() as s:
+        rows = {
+            x.name: x
+            for x in (
+                await s.execute(select(Subject).where(Subject.name.like("Разработка%")))
+            ).scalars()
+        }
+    base = rows["Разработка мобильных приложений"]
+    assert rows["Разработка мобильных приложений 1 п/г"].parent_id == base.id
+    assert rows["Разработка мобильных приложений 2 п/г"].parent_id == base.id
+    assert (base.first_semester, base.last_semester) == (NOW, NOW)
+
+    data = (await c.get(f"/subjects?group={CODE}", headers=_auth(ids["anna"]))).json()
+    names = [x["name"] for x in data["subjects"]]
+    assert "Разработка мобильных приложений" in names
+    assert not any("п/г" in x for x in names)
+    d = (await c.get(f"/subjects/{base.id}", headers=_auth(ids["anna"]))).json()
+    assert [x["subgroup"] for x in d["schedule"]] == [1, 2]
+    assert d["teachers"] == ["Васильев Д. Б."]
+    # Страница варианта открывает базовый
+    child = rows["Разработка мобильных приложений 1 п/г"]
+    assert (await c.get(f"/subjects/{child.id}", headers=_auth(ids["anna"]))).json()["id"] == str(
+        base.id
+    )
+
+    # Задание на вариант уходит к базовому; «Сдал» в очереди варианта отмечает лабу
+    gid = str(await _gid(maker))
+    r = await c.post(
+        "/assignments",
+        json={
+            "group_id": gid,
+            "subject_id": str(child.id),
+            "title": "ЛР1",
+            "kind": "lab",
+            "number": 1,
+        },
+        headers=_auth(ids["head"]),
+    )
+    assert r.json()["subject_id"] == str(base.id)
+    async with maker() as s:
+        assert await subject_service.mark_labs_passed(s, child.id, ids["boris"], [1]) == 1
+        await s.commit()
+
+    # Повторный импорт: семестр базового не сбивается, варианты не плодятся
+    async with maker() as s:
+        await ScheduleService(s).import_schedule(
+            CODE, [item | {"subject": "Разработка мобильных приложений 1 п/г"}]
+        )
+    async with maker() as s:
+        n_subjects = len(
+            (await s.execute(select(Subject).where(Subject.name.like("Разработка%")))).all()
+        )
+    assert n_subjects == 3
+
+
+async def test_group_subject_without_dates_only_in_all(ctx: Ctx) -> None:
+    c, ids, maker = ctx
+    async with maker() as s:
+        gid = await _gid(maker)
+        s.add(Subject(name="Старый без дат", group_id=gid))
+        await s.commit()
+    cur = (await c.get(f"/subjects?group={CODE}", headers=_auth(ids["anna"]))).json()
+    assert "Старый без дат" not in [x["name"] for x in cur["subjects"]]
+    everything = (
+        await c.get(f"/subjects?group={CODE}&all=true", headers=_auth(ids["anna"]))
+    ).json()
+    assert "Старый без дат" in [x["name"] for x in everything["subjects"]]
+
+
 async def test_tags(ctx: Ctx) -> None:
     c, ids, _ = ctx
     nets = ids["nets"]

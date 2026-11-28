@@ -482,6 +482,7 @@ export const en: Messages = {
   'subjects.kindPlural.test': 'Tests',
   'subjects.kindPlural.coursework': 'Coursework',
   'subjects.kindPlural.other': 'Other',
+  'subjects.subgroup': 'subgroup {n}',
   // roles
   'roles.deputy': 'Deputy',
   'roles.starosta': 'Group head',
