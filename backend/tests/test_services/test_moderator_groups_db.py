@@ -152,3 +152,44 @@ async def test_extended_stats(ctx: Any) -> None:
     assert [x["key"] for x in d["support_by_status"]] == ["new", "in_progress", "closed"]
     assert d["top_groups"][0] == {"code": "241-327", "members": 1, "assignments_30d": 0}
     assert d["support_median_reply_hours"] is None
+
+
+async def test_teachers_list_and_revoke(ctx: Any) -> None:
+    """Модератор видит преподавателей и снимает роль; всё в журнал."""
+    from datetime import UTC, datetime
+
+    from src.core.models.moderation import ApplicationStatus, TeacherApplication
+
+    c, ids, maker = ctx
+    async with maker() as s:
+        teacher = await s.get(User, ids["Заявка"])
+        assert teacher
+        teacher.is_teacher = True
+        s.add(
+            TeacherApplication(
+                user_id=teacher.id,
+                full_name="Васильев Денис Борисович",
+                department="ИТ",
+                status=ApplicationStatus.APPROVED,
+                reviewed_at=datetime.now(UTC),
+            )
+        )
+        await s.commit()
+
+    r = await c.get("/moderation/teachers", headers=_auth(ids["Посторонний"]))
+    assert r.status_code == 403
+    r = await c.get("/moderation/teachers", headers=_auth(ids["Модератор"]))
+    assert r.status_code == 200
+    assert [(x["full_name"], x["department"]) for x in r.json()] == [
+        ("Васильев Денис Борисович", "ИТ")
+    ]
+
+    r = await c.delete(f"/moderation/teachers/{ids['Заявка']}", headers=_auth(ids["Модератор"]))
+    assert r.status_code == 204
+    assert (await c.get("/moderation/teachers", headers=_auth(ids["Модератор"]))).json() == []
+    r = await c.delete(f"/moderation/teachers/{ids['Заявка']}", headers=_auth(ids["Модератор"]))
+    assert r.status_code == 404
+    async with maker() as s:
+        assert not (await s.get(User, ids["Заявка"])).is_teacher  # type: ignore[union-attr]
+        actions = (await s.execute(select(AuditLog.action))).scalars().all()
+    assert "teacher_revoked" in actions

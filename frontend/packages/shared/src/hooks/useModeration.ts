@@ -42,6 +42,21 @@ export function useReviewTeacherApplication() {
   })
 }
 
+/** Преподаватели платформы и снятие роли */
+export function useTeachers() {
+  const api = useApi()
+  return useQuery({ queryKey: ['moderation', 'teachers'], queryFn: () => api.moderation.getTeachers() })
+}
+
+export function useRevokeTeacher() {
+  const api = useApi()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (userId: string) => api.moderation.revokeTeacher(userId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['moderation'] }),
+  })
+}
+
 export function useModerators() {
   const api = useApi()
   return useQuery({ queryKey: ['moderation', 'moderators'], queryFn: () => api.moderation.getModerators() })

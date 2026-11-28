@@ -56,6 +56,8 @@ export {
   useTeacherApplications,
   useReviewTeacherApplication,
   useModerators,
+  useTeachers,
+  useRevokeTeacher,
   useModerationAudit,
   useModerationGroups,
   useMySupportRequests,
