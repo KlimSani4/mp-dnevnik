@@ -59,7 +59,10 @@ def test_garbage_settings_fall_back_to_defaults() -> None:
 def test_with_notify_keeps_other_settings() -> None:
     before = {"class_reminder_minutes": 10, "notify": {"quiet": "off"}}
     after = np.with_notify(before, digest_time="0730")
-    assert after == {"class_reminder_minutes": 10, "notify": {"quiet": "off", "digest_time": "0730"}}
+    assert after == {
+        "class_reminder_minutes": 10,
+        "notify": {"quiet": "off", "digest_time": "0730"},
+    }
     assert after is not before
     assert before["notify"] == {"quiet": "off"}
 

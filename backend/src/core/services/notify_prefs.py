@@ -98,8 +98,8 @@ def format_digest_time(value: str) -> str:
 def format_quiet(value: str) -> str:
     if value == "off":
         return "нет"
-    start, end = value.split("-")
-    return f"{start}:00–{end}:00"
+    start, end = (int(x) for x in value.split("-"))
+    return f"{start:02d}:00–{end:02d}:00"
 
 
 # Готовые наборы для первого шага мастера.

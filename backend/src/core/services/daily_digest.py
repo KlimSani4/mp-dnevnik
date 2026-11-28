@@ -146,3 +146,11 @@ def _format_day(
             lines.append(f"…и ещё {rest}")
 
     return "\n".join(lines)
+
+
+def format_deadline_reminder(title: str, subject: str, deadline: datetime, hours: int) -> str:
+    """Напоминание о дедлайне за сутки (hours=24) или за 3 часа (HTML для Telegram)."""
+    local = (deadline if deadline.tzinfo else deadline.replace(tzinfo=UTC)).astimezone(MOSCOW_TZ)
+    when = local.strftime("%H:%M")
+    left = f"сдать завтра до {when}" if hours >= 24 else f"осталось {hours} часа, до {when}"
+    return f"⏰ <b>{escape(shorten(title, 80))}</b>\n{escape(shorten(subject))} · {left}"

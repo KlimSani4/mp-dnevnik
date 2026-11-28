@@ -17,7 +17,7 @@ def _texts(kb: InlineKeyboardMarkup) -> list[str]:
 
 
 def test_callback_data_fits_telegram_limit() -> None:
-    views = [n.wizard_mode(), n.wizard_time(), n.wizard_remind(), n.wizard_quiet()]
+    views = [n.wizard_mode(), n.wizard_time(3), n.wizard_remind(4), n.wizard_quiet(2)]
     p = n.Prefs({T.DIGEST: True, T.CLASS_REMINDER: True}, {})
     views += [n.settings_view(p), n.wizard_done(p)]
     data = [c for _, kb in views for c in _callbacks(kb)]
@@ -33,14 +33,14 @@ def test_wizard_offers_three_levels() -> None:
 
 def test_default_screen_is_quiet() -> None:
     text, kb = n.settings_view(n.Prefs({}, {}))
-    assert "⏰ Дедлайны" in text
-    assert "Сводка в" not in text
-    assert "Перед парой" not in text
+    assert "Дедлайны: за сутки и за 3 часа, если не сдано" in text
+    assert "Сводка: выключена" in text
+    assert "Перед парой: выключено" in text
     labels = _texts(kb)
-    assert "📋 Сводка раз в день: выкл" in labels
-    assert "📍 Перед парой: выкл" in labels
+    assert "Сводка: выкл" in labels
+    assert "Перед парой: выкл" in labels
     # выбор времени и минут появляется только у включённых
-    assert not any(label.endswith("20:00") for label in labels)
+    assert not any("20:00" in label for label in labels)
 
 
 def test_screen_shows_choices_when_enabled() -> None:
@@ -50,17 +50,36 @@ def test_screen_shows_choices_when_enabled() -> None:
     )
     text, kb = n.settings_view(p)
     labels = _texts(kb)
-    assert "✓ 07:30" in labels
-    assert "✓ за 10 мин" in labels
-    assert "Сводка в 07:30 — пары на сегодня" in text
+    assert "· 07:30 ·" in labels
+    assert "· за 10 мин ·" in labels
+    assert "Сводка: каждый день в 07:30, пары на сегодня" in text
 
 
-def test_nothing_enabled_says_so() -> None:
-    p = n.Prefs({T.DEADLINE: False}, {})
-    assert "Ничего не присылаю" in n.summary(p)
+def test_everything_off_reads_plainly() -> None:
+    p = n.Prefs({T.DEADLINE: False}, {"notify": {"quiet": "off"}})
+    assert n.summary(p).splitlines() == [
+        "Дедлайны: выключены",
+        "Сводка: выключена",
+        "Перед парой: выключено",
+        "Тишина: нет",
+    ]
 
 
-def test_quiet_button_cycles() -> None:
-    _, kb = n.settings_view(n.Prefs({}, {"notify": {"quiet": "off"}}))
-    quiet = [n.SetCb.unpack(c) for c in _callbacks(kb) if c.startswith("ns:quiet:")]
-    assert quiet[0].value == "23-8"
+def test_quiet_choice_marks_current() -> None:
+    _, kb = n.settings_view(n.Prefs({}, {"notify": {"quiet": "0-9"}}))
+    labels = _texts(kb)
+    assert "· 00–09 ·" in labels
+    assert "23–08" in labels
+    assert "без тишины" in labels
+
+
+def test_wizard_step_counter() -> None:
+    assert "Шаг 2 из 2" in n.wizard_quiet(2)[0]
+    assert "Шаг 2 из 4" in n.wizard_time(4)[0]
+    assert n._steps(n.Prefs(np_all(), {})) == 4
+
+
+def np_all() -> dict[T, bool]:
+    from src.core.services.notify_prefs import PRESETS
+
+    return PRESETS["all"]

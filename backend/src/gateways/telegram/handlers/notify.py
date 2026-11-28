@@ -112,7 +112,7 @@ async def save_prefs(
 # ─── Мастер ───
 
 
-def wizard_button(text: str = "🪄 Настроить уведомления — 3 нажатия") -> InlineKeyboardButton:
+def wizard_button(text: str = "Настроить уведомления") -> InlineKeyboardButton:
     return InlineKeyboardButton(
         text=text, style=ButtonStyle.PRIMARY, callback_data=WizCb(step="start", value="-").pack()
     )
@@ -122,51 +122,71 @@ def _wiz(step: str, value: str) -> str:
     return WizCb(step=step, value=value).pack()
 
 
+def _btn(text: str, data: str, *, primary: bool = False) -> InlineKeyboardButton:
+    return InlineKeyboardButton(
+        text=text, callback_data=data, style=ButtonStyle.PRIMARY if primary else None
+    )
+
+
+def _steps(p: Prefs | None) -> int:
+    """Сколько шагов в мастере при выбранном наборе: «что присылать» + тишина + доп. вопросы."""
+    if p is None:
+        return 2
+    return 2 + p.on(T.DIGEST) + p.on(T.CLASS_REMINDER)
+
+
+def _head(step: int, total: int, title: str) -> str:
+    return f"<b>{title}</b>\n<i>Шаг {step} из {total}</i>"
+
+
 def wizard_mode() -> tuple[str, InlineKeyboardMarkup]:
     text = (
-        "🔔 <b>Что мне присылать?</b>\n\n"
-        "🤫 <b>Только важное</b> — пишу, когда нужно что-то сделать: дедлайн по заданию, "
-        "которое вы ещё не сдали. Расписание — по запросу: /schedule\n\n"
-        "📋 <b>Важное + сводка</b> — плюс одно сообщение в день: пары и дедлайны.\n\n"
-        "📣 <b>Всё</b> — плюс напоминание перед каждой парой: аудитория или ссылка.\n\n"
-        "<i>Поменять можно когда угодно: /notify</i>"
+        "<b>Что присылать</b>\n"
+        "<i>Шаг 1. Потом можно поменять в /notify</i>\n\n"
+        "<b>Только важное</b>\n"
+        "Дедлайн по заданию, которое вы ещё не сдали. За сутки и за 3 часа. "
+        "Расписание смотрите сами, когда нужно: /schedule\n\n"
+        "<b>Важное и сводка</b>\n"
+        "Плюс одно сообщение в день: пары и ближайшие дедлайны.\n\n"
+        "<b>Всё</b>\n"
+        "Плюс напоминание перед каждой парой — с аудиторией или ссылкой на вебинар."
+    )
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [_btn("Только важное", _wiz("mode", "quiet"), primary=True)],
+            [_btn("Важное и сводка", _wiz("mode", "digest"))],
+            [_btn("Всё", _wiz("mode", "all"))],
+        ]
+    )
+    return text, kb
+
+
+def wizard_time(total: int) -> tuple[str, InlineKeyboardMarkup]:
+    text = (
+        f"{_head(2, total, 'Когда присылать сводку')}\n\n"
+        "Утром — пары на сегодня. Вечером — на завтра, чтобы с вечера знать, к которой паре вставать."
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(
-                    text="🤫 Только важное",
-                    style=ButtonStyle.PRIMARY,
-                    callback_data=_wiz("mode", "quiet"),
-                )
+                _btn("Утром, 07:30", _wiz("time", "0730")),
+                _btn("Вечером, 20:00", _wiz("time", "2000"), primary=True),
             ],
-            [InlineKeyboardButton(text="📋 Важное + сводка", callback_data=_wiz("mode", "digest"))],
-            [InlineKeyboardButton(text="📣 Всё", callback_data=_wiz("mode", "all"))],
+            [_btn("Вечером, 21:00", _wiz("time", "2100"))],
         ]
     )
     return text, kb
 
 
-def wizard_time() -> tuple[str, InlineKeyboardMarkup]:
-    text = "📋 <b>Когда присылать сводку?</b>\n\nУтром — пары на сегодня, вечером — на завтра."
-    labels = {"0730": "☀️ 07:30", "2000": "🌙 20:00", "2100": "🌙 21:00"}
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text=labels[t], callback_data=_wiz("time", t))
-                for t in np.DIGEST_TIMES
-            ]
-        ]
+def wizard_remind(total: int) -> tuple[str, InlineKeyboardMarkup]:
+    text = (
+        f"{_head(3, total, 'Напоминание перед парой')}\n\n"
+        "За сколько минут? В сообщении будет аудитория, а для онлайн-пары — ссылка."
     )
-    return text, kb
-
-
-def wizard_remind() -> tuple[str, InlineKeyboardMarkup]:
-    text = "📍 <b>За сколько минут до пары напоминать?</b>"
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text=f"За {m} минут", callback_data=_wiz("remind", str(m)))
+                _btn(f"За {m} минут", _wiz("remind", str(m)), primary=m == cr.DEFAULT_MINUTES)
                 for m in cr.MINUTES_CHOICES
             ]
         ]
@@ -174,46 +194,54 @@ def wizard_remind() -> tuple[str, InlineKeyboardMarkup]:
     return text, kb
 
 
-def wizard_quiet() -> tuple[str, InlineKeyboardMarkup]:
-    text = "🌙 <b>Тихие часы</b>\n\nВ это время не пишу ничего, даже про дедлайны."
+def wizard_quiet(total: int) -> tuple[str, InlineKeyboardMarkup]:
+    text = (
+        f"{_head(total, total, 'Когда не беспокоить')}\n\n"
+        "В эти часы бот молчит совсем. Напоминание за 3 часа, если попадёт на ночь, не придёт — "
+        "но за сутки вы о дедлайне уже узнаете."
+    )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(
-                    text="23:00–8:00",
-                    style=ButtonStyle.PRIMARY,
-                    callback_data=_wiz("quiet", "23-8"),
-                ),
-                InlineKeyboardButton(text="0:00–9:00", callback_data=_wiz("quiet", "0-9")),
+                _btn("23:00–08:00", _wiz("quiet", "23-8"), primary=True),
+                _btn("00:00–09:00", _wiz("quiet", "0-9")),
             ],
-            [InlineKeyboardButton(text="Не нужно", callback_data=_wiz("quiet", "off"))],
+            [_btn("Писать в любое время", _wiz("quiet", "off"))],
         ]
     )
     return text, kb
 
 
 def summary(p: Prefs) -> str:
-    lines = []
-    if p.on(T.DEADLINE):
-        lines.append("⏰ Дедлайны — за сутки и за 3 часа, только по несданным")
+    def line(name: str, value: str) -> str:
+        return f"{name}: {value}"
+
+    deadline = "за сутки и за 3 часа, если не сдано" if p.on(T.DEADLINE) else "выключены"
     if p.on(T.DIGEST):
-        day = "на сегодня" if p.digest_time in np.MORNING_TIMES else "на завтра"
-        lines.append(f"📋 Сводка в {np.format_digest_time(p.digest_time)} — пары {day}")
-    if p.on(T.CLASS_REMINDER):
-        lines.append(f"📍 Перед парой — за {p.minutes} минут")
-    if not lines:
-        lines.append("🔕 Ничего не присылаю")
-    lines.append(f"🌙 Тихие часы — {np.format_quiet(p.quiet)}")
-    return "\n".join(lines)
+        day = "пары на сегодня" if p.digest_time in np.MORNING_TIMES else "пары на завтра"
+        digest = f"каждый день в {np.format_digest_time(p.digest_time)}, {day}"
+    else:
+        digest = "выключена"
+    remind = f"за {p.minutes} минут" if p.on(T.CLASS_REMINDER) else "выключено"
+    quiet = "нет" if p.quiet == "off" else np.format_quiet(p.quiet)
+    return "\n".join(
+        [
+            line("Дедлайны", deadline),
+            line("Сводка", digest),
+            line("Перед парой", remind),
+            line("Тишина", quiet),
+        ]
+    )
 
 
 def wizard_done(p: Prefs) -> tuple[str, InlineKeyboardMarkup]:
-    text = f"✅ <b>Готово</b>\n\n{summary(p)}\n\nПод каждым уведомлением есть кнопка, чтобы выключить такие."
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="⚙️ Тонкая настройка", callback_data=_set("open", "-"))]
-        ]
+    text = (
+        "<b>Уведомления настроены</b>\n\n"
+        f"{summary(p)}\n\n"
+        "Если какие-то уведомления начнут мешать — под каждым есть кнопка, "
+        "чтобы выключить именно их. Всё остальное — в /notify"
     )
+    kb = InlineKeyboardMarkup(inline_keyboard=[[_btn("Изменить", _set("open", "-"))]])
     return text, kb
 
 
@@ -230,14 +258,17 @@ async def on_wizard(callback: CallbackQuery, callback_data: WizCb) -> None:
         view = wizard_mode()
     elif step == "mode" and value in np.PRESETS:
         await save_prefs(tg_id, np.PRESETS[value])
-        view = wizard_quiet() if value == "quiet" else wizard_time()
+        p = await load_prefs(tg_id)
+        total = _steps(p)
+        view = wizard_quiet(total) if value == "quiet" else wizard_time(total)
     elif step == "time" and value in np.DIGEST_TIMES:
         await save_prefs(tg_id, digest_time=value)
         p = await load_prefs(tg_id)
-        view = wizard_remind() if p and p.on(T.CLASS_REMINDER) else wizard_quiet()
+        total = _steps(p)
+        view = wizard_remind(total) if p and p.on(T.CLASS_REMINDER) else wizard_quiet(total)
     elif step == "remind" and value.isdigit():
         await save_prefs(tg_id, minutes=int(value))
-        view = wizard_quiet()
+        view = wizard_quiet(_steps(await load_prefs(tg_id)))
     elif step == "quiet" and value in np.QUIET_CHOICES:
         await save_prefs(tg_id, quiet=value, setup=True)
         p = await load_prefs(tg_id)
@@ -260,67 +291,52 @@ def _set(key: str, value: str) -> str:
     return SetCb(key=key, value=value).pack()
 
 
-def _onoff(on: bool) -> str:
-    return "вкл" if on else "выкл"
+def _toggle(name: str, key: str, on: bool) -> InlineKeyboardButton:
+    return _btn(f"{name}: {'вкл' if on else 'выкл'}", _set(key, str(int(not on))))
+
+
+def _choice(label: str, data: str, selected: bool) -> InlineKeyboardButton:
+    return _btn(f"· {label} ·" if selected else label, data)
 
 
 def settings_view(p: Prefs) -> tuple[str, InlineKeyboardMarkup]:
     text = (
-        "🔔 <b>Уведомления</b>\n\n"
+        "<b>Уведомления</b>\n\n"
         f"{summary(p)}\n\n"
-        "<i>Расписание в любой момент: /schedule. Дедлайны: /deadlines</i>"
+        "<i>Расписание — /schedule, дедлайны — /deadlines</i>"
     )
     rows: list[list[InlineKeyboardButton]] = [
-        [
-            InlineKeyboardButton(
-                text=f"⏰ Дедлайны: {_onoff(p.on(T.DEADLINE))}",
-                callback_data=_set("deadline", str(int(not p.on(T.DEADLINE)))),
-            )
-        ],
-        [
-            InlineKeyboardButton(
-                text=f"📋 Сводка раз в день: {_onoff(p.on(T.DIGEST))}",
-                callback_data=_set("digest", str(int(not p.on(T.DIGEST)))),
-            )
-        ],
+        [_toggle("Дедлайны", "deadline", p.on(T.DEADLINE))],
+        [_toggle("Сводка", "digest", p.on(T.DIGEST))],
     ]
     if p.on(T.DIGEST):
         rows.append(
             [
-                InlineKeyboardButton(
-                    text=("✓ " if t == p.digest_time else "") + np.format_digest_time(t),
-                    callback_data=_set("time", t),
-                )
+                _choice(np.format_digest_time(t), _set("time", t), t == p.digest_time)
                 for t in np.DIGEST_TIMES
+            ]
+        )
+    rows.append([_toggle("Перед парой", "remind", p.on(T.CLASS_REMINDER))])
+    if p.on(T.CLASS_REMINDER):
+        rows.append(
+            [
+                _choice(f"за {m} мин", _set("minutes", str(m)), m == p.minutes)
+                for m in cr.MINUTES_CHOICES
             ]
         )
     rows.append(
         [
-            InlineKeyboardButton(
-                text=f"📍 Перед парой: {_onoff(p.on(T.CLASS_REMINDER))}",
-                callback_data=_set("remind", str(int(not p.on(T.CLASS_REMINDER)))),
+            _choice(
+                "без тишины" if q == "off" else np.format_quiet(q).replace(":00", ""),
+                _set("quiet", q),
+                q == p.quiet,
             )
+            for q in np.QUIET_CHOICES
         ]
     )
-    if p.on(T.CLASS_REMINDER):
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=("✓ " if m == p.minutes else "") + f"за {m} мин",
-                    callback_data=_set("minutes", str(m)),
-                )
-                for m in cr.MINUTES_CHOICES
-            ]
-        )
-    nxt = np.QUIET_CHOICES[(np.QUIET_CHOICES.index(p.quiet) + 1) % len(np.QUIET_CHOICES)]
     rows += [
-        [
-            InlineKeyboardButton(
-                text=f"🌙 Тихие часы: {np.format_quiet(p.quiet)}", callback_data=_set("quiet", nxt)
-            )
-        ],
-        [wizard_button("🪄 Пройти мастер заново")],
-        [InlineKeyboardButton(text="← Настройки", callback_data="settings:menu")],
+        [wizard_button("Настроить заново")],
+        [_btn("‹ Назад", "settings:menu")],
     ]
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -385,9 +401,16 @@ async def cmd_notify(message: Message) -> None:
 
 
 _MUTED = {
-    T.DEADLINE.value: "Больше не напомню о дедлайнах.",
+    T.DEADLINE.value: "Больше не напоминаю о дедлайнах.",
     T.DIGEST.value: "Сводку больше не присылаю.",
     T.CLASS_REMINDER.value: "Перед парами больше не напоминаю.",
+}
+
+# Кнопка под уведомлением называет, что именно выключится.
+MUTE_LABELS = {
+    T.DEADLINE: "Не напоминать о дедлайнах",
+    T.DIGEST: "Не присылать сводку",
+    T.CLASS_REMINDER: "Не напоминать о парах",
 }
 
 
@@ -444,10 +467,11 @@ async def on_done(callback: CallbackQuery, callback_data: DoneCb) -> None:
     except AppException:
         await callback.answer("Задание не найдено или вы уже не в группе", show_alert=True)
         return
-    await callback.answer("Отметил: на проверке. Больше не напомню.")
+    await callback.answer("Отмечено: на проверке")
     if isinstance(callback.message, Message) and callback.message.html_text:
         await callback.message.edit_text(
-            f"{callback.message.html_text}\n\n✅ <b>Сдано</b>", reply_markup=None
+            f"{callback.message.html_text}\n\n<i>Сдано, ждёт проверки. Больше не напомню.</i>",
+            reply_markup=None,
         )
 
 

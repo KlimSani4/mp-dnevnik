@@ -246,19 +246,13 @@ async def _saved_prefs(
 
 def mute_keyboard(ntype: NotificationType, *extra: InlineKeyboardButton) -> InlineKeyboardMarkup:
     """Под каждым уведомлением: выключить такие в одно нажатие (#32)."""
-    from src.gateways.telegram.handlers.notify import MuteCb
+    from src.gateways.telegram.handlers.notify import MUTE_LABELS, MuteCb
 
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            *([[b] for b in extra]),
-            [
-                InlineKeyboardButton(
-                    text="🔕 Больше не присылать такие",
-                    callback_data=MuteCb(type=ntype.value).pack(),
-                )
-            ],
-        ]
+    mute = InlineKeyboardButton(
+        text=MUTE_LABELS.get(ntype, "Не присылать такие"),
+        callback_data=MuteCb(type=ntype.value).pack(),
     )
+    return InlineKeyboardMarkup(inline_keyboard=[[*extra], [mute]] if extra else [[mute]])
 
 
 async def _send_daily_digest(slot: str) -> None:
@@ -414,7 +408,7 @@ def _digest_job(slot: str) -> Job:
     async def job() -> None:
         await _send_daily_digest(slot)
 
-    job.__name__ = f"send_daily_digest_{slot}"
+    job.__name__ = job.__qualname__ = f"send_daily_digest_{slot}"
     return job
 
 
@@ -428,14 +422,13 @@ async def send_deadline_reminders() -> None:
     Только тем, у кого задание не сдано, без чужих личных заданий и не в тихие часы.
     Под сообщением — «Уже сдал» и «Больше не присылать».
     """
-    from html import escape
-
     from sqlalchemy import select
 
     from src.core.models.user import User
     from src.core.repositories.group import GroupRepository, StudentRepository
     from src.core.repositories.user import IdentityRepository
     from src.core.schemas.assignment import AssignmentWithSubject
+    from src.core.services import daily_digest as dd
     from src.core.services.assignment import AssignmentService
     from src.gateways.telegram.bot import get_bot
     from src.gateways.telegram.deps import get_session
@@ -464,15 +457,12 @@ async def send_deadline_reminders() -> None:
                         continue
                     dl = a.deadline if a.deadline.tzinfo else a.deadline.replace(tzinfo=UTC)
                     hours_left = (dl - now).total_seconds() / 3600
-                    title = escape(a.title)
-                    subject = escape(a.subject.name if a.subject else "Предмет")
-                    when = dl.astimezone(MOSCOW_TZ).strftime("%H:%M")
-                    if in_window(hours_left, 24):
-                        text = f"⏰ <b>Завтра до {when}</b> — {title}\n<i>{subject}</i>"
-                        reminders.append((a, text, "deadline_24h"))
-                    elif in_window(hours_left, 3):
-                        text = f"🔥 <b>Через 3 часа</b> — {title}\n<i>{subject}</i>"
-                        reminders.append((a, text, "deadline_3h"))
+                    subject = a.subject.name if a.subject else "Предмет"
+                    for target, kind in ((24, "deadline_24h"), (3, "deadline_3h")):
+                        if in_window(hours_left, target):
+                            text = dd.format_deadline_reminder(a.title, subject, dl, target)
+                            reminders.append((a, text, kind))
+                            break
                 if not reminders:
                     continue
 
@@ -524,7 +514,7 @@ async def send_deadline_reminders() -> None:
                                 reply_markup=mute_keyboard(
                                     NotificationType.DEADLINE,
                                     InlineKeyboardButton(
-                                        text="Уже сдал",
+                                        text="Сдал",
                                         style="success",
                                         callback_data=DoneCb(assignment=assignment.id.hex).pack(),
                                     ),
