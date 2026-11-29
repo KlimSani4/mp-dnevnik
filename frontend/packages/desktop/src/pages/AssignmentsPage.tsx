@@ -281,7 +281,7 @@ function BoardColumn({ state, label, tasks, userVotes, onVote, onTaskClick }: Bo
     <div
       ref={setDroppableRef}
       className={clsx(
-        'flex flex-col rounded-lg bg-surface-50 dark:bg-surface-800/50 border-t-[3px] min-w-0',
+        'flex flex-col rounded-lg bg-surface-50 dark:bg-surface-800/50 border-t-[3px] min-w-0 md:h-full md:min-h-0',
         COLUMN_COLORS[state] ?? 'border-t-surface-300',
         isOver && 'ring-2 ring-primary-400/50',
       )}
@@ -300,7 +300,7 @@ function BoardColumn({ state, label, tasks, userVotes, onVote, onTaskClick }: Bo
       </div>
 
       {/* Cards area */}
-      <div className="px-1.5 pb-1.5 space-y-1.5 min-h-[120px] max-h-[calc(100vh-220px)] overflow-y-auto scrollbar-thin">
+      <div className="px-1.5 pb-1.5 space-y-1.5 min-h-[120px] max-h-[calc(100vh-220px)] overflow-y-auto scrollbar-thin md:min-h-0 md:max-h-none md:flex-1">
         <SortableContext items={taskIds} strategy={verticalListSortingStrategy}>
           {tasks.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-surface-400 dark:text-surface-500">
@@ -604,9 +604,9 @@ export function AssignmentsPage() {
   }
 
   return (
-    <div>
+    <div className="md:flex md:h-full md:min-h-0 md:flex-col md:overflow-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex items-center justify-between mb-4 md:shrink-0">
         <h1 className="text-xl font-semibold text-surface-900 dark:text-surface-50">
           {t('nav.assignments')}
         </h1>
@@ -620,7 +620,7 @@ export function AssignmentsPage() {
       </div>
 
       {/* Quick Filter Bar */}
-      <div className="flex flex-wrap items-center gap-2 mb-5 pb-4 border-b border-surface-200 dark:border-surface-700">
+      <div className="flex flex-wrap items-center gap-2 mb-5 pb-4 border-b border-surface-200 dark:border-surface-700 md:shrink-0">
         <div className="w-full sm:w-56">
           <SearchInput
             value={search}
@@ -730,7 +730,7 @@ export function AssignmentsPage() {
           </div>
 
           {/* Desktop: 3-column kanban with DnD */}
-          <div className="hidden md:block">
+          <div className="hidden md:block md:min-h-0 md:flex-1">
             <DndContext
               sensors={sensors}
               collisionDetection={closestCorners}
@@ -738,7 +738,7 @@ export function AssignmentsPage() {
               onDragOver={handleDragOver}
               onDragEnd={handleDragEnd}
             >
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-3 gap-3 md:h-full md:min-h-0">
                 {COLUMNS.map((col) => (
                   <BoardColumn
                     key={col.key}

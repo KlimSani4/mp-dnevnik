@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Outlet, NavLink } from 'react-router-dom'
+import { Outlet, NavLink, useLocation } from 'react-router-dom'
 import { clsx } from 'clsx'
 import { useCurrentUser, useGroupContext } from '@nexora/shared'
 import { Icon } from '../components/ui/Icon'
@@ -36,6 +36,8 @@ const tabBarItems = [
 
 export function Layout() {
   const [collapsed, setCollapsed] = useState(false)
+  const { pathname } = useLocation()
+  const isAssignmentsPage = pathname === '/assignments'
   const currentUserQuery = useCurrentUser()
   const { groupCode } = useGroupContext()
   const user = currentUserQuery.data
@@ -200,8 +202,11 @@ export function Layout() {
       </aside>
 
       {/* Main Content */}
-      <main className="h-full min-h-0 flex-1 min-w-0 overflow-y-auto overscroll-y-contain pb-20 md:pb-0">
-        <div className="p-4 md:p-8">
+      <main className={clsx(
+        'h-full min-h-0 flex-1 min-w-0 overflow-y-auto overscroll-y-contain pb-20 md:pb-0',
+        isAssignmentsPage && 'md:overflow-hidden',
+      )}>
+        <div className={clsx('p-4 md:p-8', isAssignmentsPage && 'md:h-full md:overflow-hidden')}>
           <Outlet />
         </div>
       </main>
