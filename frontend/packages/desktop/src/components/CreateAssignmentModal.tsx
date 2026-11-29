@@ -165,7 +165,7 @@ export function CreateAssignmentModal({ open, onClose, subjects, groupCode, onSu
       onClose={handleClose}
       hideCloseButton
       scrollOnOverflow
-      className="!max-w-4xl !overflow-visible !rounded-2xl !border-[#d4d4d4] !bg-[#eeeeee] dark:!border-surface-700 dark:!bg-surface-900"
+      className="!max-w-4xl !overflow-hidden !rounded-2xl !border-[#d4d4d4] !bg-[#eeeeee] dark:!border-surface-700 dark:!bg-surface-900"
     >
       <div className="-mx-6 -my-4">
         <div className="mx-2 mt-2 flex items-center justify-between rounded-2xl bg-white px-4 pt-5 pb-4 dark:bg-surface-800">
