@@ -82,9 +82,12 @@ export function Layout() {
 
           </div>
           {!collapsed && (
-            <div className="leading-tight min-w-0 translate-y-1">
-              <div className="text-xs font-semibold text-surface-900 dark:text-surface-50 truncate">{t('layout.uniLine1')}</div>
-              <div className="text-xs font-semibold text-surface-900 dark:text-surface-50 truncate">{t('layout.uniLine2')}</div>
+            <div className="flex h-11 w-[108px] min-w-0 translate-y-0.5 items-center">
+              <img
+                src="/nexora_text.svg"
+                alt="Nexora"
+                className="h-7 w-full object-contain brightness-0 dark:invert"
+              />
             </div>
           )}
         </div>
