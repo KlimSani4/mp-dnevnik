@@ -134,6 +134,14 @@ const taskStateColors: Record<Task['state'], string> = {
 // ────────────────────────────────────────────────────────
 
 function getSchedulePalette(entry: ScheduleEntry) {
+  if (entry.is_session) {
+    return {
+      card: 'border-[#9f1239] bg-[#fff1f2] after:border-[#9f1239] dark:border-[#9f1239] dark:bg-[#3b0a1a]/40 dark:after:border-[#9f1239]',
+      icon: 'bg-[#800020] text-white border-[#9f1239]',
+      title: 'text-[#881337] dark:text-[#fecdd3]',
+    }
+  }
+
   if (entry.subject.is_custom || entry.class_kind === 'custom') {
     return {
       card: 'border-slate-200 bg-slate-50 after:border-slate-200 dark:border-slate-600 dark:bg-slate-800 dark:after:border-slate-600',
@@ -200,7 +208,7 @@ function ScheduleCard({ entry }: { entry: ScheduleEntry }) {
               {entry.subject.name}
             </span>
             {entry.is_session && (
-              <span className="shrink-0 rounded bg-warning-100 px-1.5 py-0.5 text-[9px] font-semibold text-warning-600 dark:bg-warning-500/20 dark:text-warning-500">
+              <span className="shrink-0 rounded bg-[#ffe4e6] px-1.5 py-0.5 text-[9px] font-semibold text-[#9f1239] dark:bg-[#881337]/40 dark:text-[#fecdd3]">
                 {t('home.session')}
               </span>
             )}
