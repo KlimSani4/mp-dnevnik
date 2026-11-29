@@ -76,7 +76,7 @@ function BoardCard({ task, userVote, onVote, onClick, isDragOverlay }: BoardCard
         isDone
           ? 'bg-surface-50 dark:bg-surface-800/60 border-surface-200 dark:border-surface-700 after:border-surface-200 dark:after:border-surface-700'
           : isExpired
-            ? 'bg-danger-50/50 dark:bg-danger-950/20 border-danger-200 dark:border-danger-800/50 after:border-danger-200 dark:after:border-danger-800/50'
+            ? 'bg-danger-50/60 dark:bg-danger-500/10 border-[3px] border-danger-500 dark:border-danger-500 after:border-0'
             : PRIORITY_BORDER_COLORS[assignment.priority],
         isDragOverlay
           ? 'shadow-xl opacity-90 rotate-[2deg] scale-105'
