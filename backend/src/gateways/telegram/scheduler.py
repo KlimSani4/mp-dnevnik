@@ -529,6 +529,7 @@ async def sync_all_schedules() -> None:
                 )
 
 
+@_single_instance("sync_all_session_schedules")
 async def sync_all_session_schedules() -> None:
     """Sync exam session schedules (rasp.dmami.ru/session) for all groups, hourly.
 
