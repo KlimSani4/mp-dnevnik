@@ -529,6 +529,32 @@ async def sync_all_schedules() -> None:
                 )
 
 
+@_single_instance("sync_all_session_schedules")
+async def sync_all_session_schedules() -> None:
+    """Sync exam session schedules (rasp.dmami.ru/session) for all groups, hourly.
+
+    Если у группы сессии на сайте нет или запрос упал, уже сохранённое не меняется.
+    """
+    from src.core.repositories.group import GroupRepository
+    from src.core.services.schedule import ScheduleService
+    from src.gateways.telegram.deps import get_session
+
+    async with get_session() as session:
+        group_repo = GroupRepository(session)
+        schedule_service = ScheduleService(session)
+
+        groups = await group_repo.get_all_groups()
+
+        for group in groups:
+            try:
+                await schedule_service.sync_session_schedule(group.code)
+            except Exception as e:
+                logger.warning(
+                    "Failed to sync session schedule for group",
+                    extra={"group": group.code, "error": str(e)},
+                )
+
+
 def start_scheduler() -> None:
     """Start the background scheduler."""
     scheduler.add_job(
@@ -565,6 +591,13 @@ def start_scheduler() -> None:
         id="sync_all_schedules",
         replace_existing=True,
         misfire_grace_time=60,
+    )
+    scheduler.add_job(
+        sync_all_session_schedules,
+        CronTrigger(minute=7),
+        id="sync_all_session_schedules",
+        replace_existing=True,
+        misfire_grace_time=300,
     )
     scheduler.start()
     logger.info("Scheduler started")

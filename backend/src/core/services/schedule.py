@@ -30,7 +30,7 @@ from src.core.schemas.schedule import (
 )
 from src.core.session import has_session_marker, normalize_session_item
 from src.core.subgroups import split_subgroup
-from src.integrations.rasp_parser import fetch_group_schedule
+from src.integrations.rasp_parser import fetch_group_schedule, fetch_session_schedule
 from src.shared.exceptions import AuthorizationError, NotFoundError
 
 logger = logging.getLogger(__name__)
@@ -491,6 +491,29 @@ class ScheduleService:
         )
 
         return count
+
+    async def sync_session_schedule(self, group_code: str) -> int | None:
+        """Подтянуть расписание сессии с rasp.dmami.ru и сохранить его.
+
+        Возвращает число сохранённых записей, а если сайт ничего не отдал (нет сессии,
+        группа не найдена, ответ не удалось разобрать) — None. В этом случае уже
+        сохранённая сессия остаётся как есть: пустой список в `import_session_schedule`
+        удалил бы все её записи.
+        """
+        items = await fetch_session_schedule(group_code)
+        if not items:
+            logger.info("No session schedule on rasp", extra={"group_code": group_code})
+            return None
+
+        # Ни одной пригодной записи — тоже «не нашлось»: не трогаем сохранённое
+        if not any(normalize_session_item(item) for item in items):
+            logger.warning(
+                "Session schedule has no usable lessons",
+                extra={"group_code": group_code, "items": len(items)},
+            )
+            return None
+
+        return await self.import_session_schedule(group_code, items)
 
     async def create_override(
         self,
