@@ -65,7 +65,7 @@ def unique_lessons(lessons: Iterable[DigestLesson]) -> list[DigestLesson]:
     return out
 
 
-def deadline_when(deadline: datetime, today: date) -> str:
+def _deadline_when(deadline: datetime, today: date) -> str:
     local = (deadline if deadline.tzinfo else deadline.replace(tzinfo=UTC)).astimezone(MOSCOW_TZ)
     days = (local.date() - today).days
     day = {0: "сегодня", 1: "завтра"}.get(days, local.strftime("%d.%m"))
@@ -140,7 +140,7 @@ def _format_day(
         lines.append(f"{ic('deadline')} <b>Дедлайны</b>")
         for d in shown:
             lines.append(
-                f"• {deadline_when(d.deadline, today)} — {escape(shorten(d.title, 60))}"
+                f"• {_deadline_when(d.deadline, today)} — {escape(shorten(d.title, 60))}"
                 f" <i>({escape(shorten(d.subject, 32))})</i>"
             )
         rest = len(deadlines) - len(shown)

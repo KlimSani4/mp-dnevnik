@@ -25,7 +25,6 @@ ROOT = Path(__file__).resolve().parent.parent
 ICONS = ROOT.parent / "frontend/packages/desktop/src/assets/icons"
 OUT = ROOT / "build/emoji"
 IDS_FILE = ROOT / "src/shared/emoji.json"
-CARD_ICONS = ROOT / "src/gateways/telegram/assets/icons"
 SET_TITLE = "Nexora"
 # Telegram не даёт занять имя удалённого набора снова, поэтому набор не удаляется,
 # а пересобирается на месте.
@@ -144,12 +143,6 @@ def render() -> list[tuple[str, Path]]:
         src.write_text(tile)
         subprocess.run(
             ["rsvg-convert", "-w", str(TILE), "-h", str(TILE), "-o", png, src], check=True
-        )
-        # та же иконка крупнее — для картинок-карточек бота
-        CARD_ICONS.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            ["rsvg-convert", "-w", "192", "-h", "192", "-o", CARD_ICONS / f"{key}.png", src],
-            check=True,
         )
         done.append((key, png))
     return done

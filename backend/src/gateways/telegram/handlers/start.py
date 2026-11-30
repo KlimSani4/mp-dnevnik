@@ -10,7 +10,6 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import InlineKeyboardMarkup, Message
 
 from src.core.services.auth import AuthService
-from src.gateways.telegram import screen
 from src.gateways.telegram.deps import get_session
 from src.gateways.telegram.handlers.notify import wizard_button
 from src.gateways.telegram.ui import button
@@ -151,7 +150,7 @@ async def cmd_start(message: Message) -> None:
             ]
         )
 
-    await screen.answer(message, welcome_text, keyboard, cover="home")
+    await message.answer(welcome_text, parse_mode="HTML", reply_markup=keyboard)
 
 
 async def _join_by_invite(message: Message, token: str) -> None:
@@ -177,7 +176,7 @@ async def _join_by_invite(message: Message, token: str) -> None:
         )
         return
     text, markup, _ = await _join(tg_user.id, code, joined_via="invite")
-    await screen.answer(message, text, markup, cover="group")
+    await message.answer(text, reply_markup=markup)
 
 
 async def _setup_done(tg_id: int) -> bool:

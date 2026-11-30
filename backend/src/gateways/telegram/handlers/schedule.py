@@ -1,9 +1,7 @@
 """Schedule command handlers."""
 
-import asyncio
-import logging
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from html import escape
 from typing import Any
 
@@ -11,12 +9,9 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
-from src.core.services.daily_digest import plural
-from src.gateways.telegram import cards, screen
 from src.gateways.telegram.ui import button
 from src.shared.emoji import ic
 
-logger = logging.getLogger(__name__)
 router = Router(name="schedule")
 
 MOSCOW_TZ = timezone(timedelta(hours=3))
@@ -147,80 +142,13 @@ async def _get_user_group(session: Any, tg_id: str) -> tuple[Any, Any] | tuple[N
     return identity, students[0].group
 
 
-MONTHS_GEN = (
-    "января",
-    "февраля",
-    "марта",
-    "апреля",
-    "мая",
-    "июня",
-    "июля",
-    "августа",
-    "сентября",
-    "октября",
-    "ноября",
-    "декабря",
-)
-
-
-def _time(value: Any) -> time | None:
-    if not value:
-        return None
-    return value if isinstance(value, time) else time.fromisoformat(str(value)[:5])
-
-
-def card_lessons(entries: list[dict[str, Any]]) -> list[cards.CardLesson]:
-    out = []
-    for e in entries:
-        subject = e.get("subject") or {}
-        name = subject.get("name", "—") if isinstance(subject, dict) else str(subject)
-        start = _time(e.get("start_time"))
-        if start is None:
-            continue
-        room, location = e.get("room") or "", e.get("location") or ""
-        link = extract_link(e.get("raw_data"))
-        out.append(
-            cards.CardLesson(
-                start=start,
-                end=_time(e.get("end_time")),
-                subject=name,
-                kind=e.get("lesson_type") or None,
-                place=room or location or None,
-                teacher=e.get("teacher") or None,
-                online=bool(link),
-            )
-        )
-    return out
-
-
-def day_caption(target_date: date, entries: list[dict[str, Any]], group_code: str) -> str:
-    """Подпись к картинке дня: заголовок и ссылки на онлайн-пары (на картинке их не нажать)."""
-    weekday = WEEKDAY_NAMES.get(target_date.isoweekday(), "")
-    n = len(entries)
-    count = f"{n} {plural(n, 'пара', 'пары', 'пар')}" if n else "пар нет"
-    lines = [
-        f"{ic('digest')} <b>{weekday}, {target_date.strftime('%d.%m')}</b> · {count}"
-        f" · {escape(group_code)}"
-    ]
-    for e in entries:
-        link = extract_link(e.get("raw_data"))
-        if link:
-            subject = e.get("subject") or {}
-            name = subject.get("name", "Пара") if isinstance(subject, dict) else str(subject)
-            start = str(e.get("start_time", ""))[:5]
-            lines.append(
-                f'{ic("online")} {start} <a href="{escape(link, quote=True)}">{escape(name)}</a>'
-            )
-    return "\n".join(lines)
-
-
 async def _render_schedule(
     session: Any,
     identity: Any,
     group: Any,
     target_date: date,
-) -> tuple[str, InlineKeyboardMarkup, bytes | None]:
-    """Расписание на день: (подпись, кнопки, картинка). Картинки нет — текст целиком."""
+) -> tuple[str, InlineKeyboardMarkup]:
+    """Fetch and format schedule for given date. Returns (text, keyboard)."""
     from src.core.services.schedule import ScheduleService
 
     try:
@@ -229,45 +157,15 @@ async def _render_schedule(
             group.code, target_date, user_id=identity.user_id
         )
         entries = [e.model_dump() for e in day.entries] if day.entries else []
-    except Exception:
-        logger.exception("schedule load failed")
+        text = format_day_full(target_date, entries, group.code)
+    except Exception as exc:
         text = (
-            f"{ic('digest')} <b>Расписание для {escape(group.code)}</b>\n\n"
-            "Не удалось загрузить расписание. Попробуйте через пару минут."
+            f"{ic('digest')} <b>Расписание для {group.code}</b>\n\n"
+            f"Не удалось загрузить расписание. Попробуй позже.\n"
+            f"<code>{exc}</code>"
         )
-        return text, schedule_keyboard(target_date), None
 
-    try:
-        image = await asyncio.to_thread(
-            cards.day_card,
-            WEEKDAY_NAMES.get(target_date.isoweekday(), ""),
-            f"{target_date.day} {MONTHS_GEN[target_date.month - 1]}",
-            group.code,
-            card_lessons(entries),
-            eyebrow=_eyebrow(target_date),
-        )
-    except Exception:
-        logger.exception("schedule card failed")
-        return (
-            format_day_full(target_date, entries, group.code),
-            schedule_keyboard(target_date),
-            None,
-        )
-    return day_caption(target_date, entries, group.code), schedule_keyboard(target_date), image
-
-
-def _eyebrow(target_date: date) -> str | None:
-    delta = (target_date - today_moscow()).days
-    return {0: "Сегодня", 1: "Завтра", -1: "Вчера"}.get(delta)
-
-
-async def _reply(
-    message: Message, text: str, kb: InlineKeyboardMarkup, image: bytes | None
-) -> None:
-    if image is None:
-        await message.answer(text, disable_web_page_preview=True, reply_markup=kb)
-    else:
-        await screen.answer(message, text, kb, image=image)
+    return text, schedule_keyboard(target_date)
 
 
 @router.message(Command("schedule"))
@@ -294,9 +192,11 @@ async def cmd_schedule(message: Message) -> None:
             )
             return
 
-        text, keyboard, image = await _render_schedule(session, identity, group, today_moscow())
+        text, keyboard = await _render_schedule(session, identity, group, today_moscow())
 
-    await _reply(message, text, keyboard, image)
+    await message.answer(
+        text, parse_mode="HTML", disable_web_page_preview=True, reply_markup=keyboard
+    )
 
 
 @router.message(Command("today"))
@@ -323,9 +223,11 @@ async def cmd_today(message: Message) -> None:
             )
             return
 
-        text, keyboard, image = await _render_schedule(session, identity, group, today_moscow())
+        text, keyboard = await _render_schedule(session, identity, group, today_moscow())
 
-    await _reply(message, text, keyboard, image)
+    await message.answer(
+        text, parse_mode="HTML", disable_web_page_preview=True, reply_markup=keyboard
+    )
 
 
 @router.message(Command("tomorrow"))
@@ -353,9 +255,11 @@ async def cmd_tomorrow(message: Message) -> None:
             return
 
         tomorrow = today_moscow() + timedelta(days=1)
-        text, keyboard, image = await _render_schedule(session, identity, group, tomorrow)
+        text, keyboard = await _render_schedule(session, identity, group, tomorrow)
 
-    await _reply(message, text, keyboard, image)
+    await message.answer(
+        text, parse_mode="HTML", disable_web_page_preview=True, reply_markup=keyboard
+    )
 
 
 @router.callback_query(F.data.startswith("sched:"))
@@ -382,19 +286,15 @@ async def cb_schedule(callback: CallbackQuery) -> None:
             await callback.answer("Сначала зарегистрируйся: /start")
             return
 
-        text, keyboard, image = await _render_schedule(session, identity, group, target_date)
+        text, keyboard = await _render_schedule(session, identity, group, target_date)
 
+    await callback.message.edit_text(  # type: ignore[union-attr]
+        text,
+        parse_mode="HTML",
+        disable_web_page_preview=True,
+        reply_markup=keyboard,
+    )
     await callback.answer()
-    msg = callback.message
-    if image is not None and isinstance(msg, Message) and not msg.photo:
-        # старое текстовое сообщение картинкой не станет — присылаем новое
-        await screen.answer(msg, text, keyboard, image=image)
-    elif image is not None:
-        await screen.show(callback, text, keyboard, image=image)
-    elif isinstance(msg, Message) and msg.photo:
-        await screen.show(callback, text, keyboard)
-    elif isinstance(msg, Message):
-        await msg.edit_text(text, disable_web_page_preview=True, reply_markup=keyboard)
 
 
 def format_deadline(assignment: Any) -> str:
@@ -442,16 +342,15 @@ async def cmd_deadlines(message: Message) -> None:
         deadlines = await assignment_repo.get_upcoming_deadlines(group.id, days=14, limit=10)
 
         if not deadlines:
-            await screen.answer(
-                message,
-                cover="deadlines",
-                text=f"{ic('deadline')} <b>Дедлайны для {group.code}</b>\n\n"
+            await message.answer(
+                f"{ic('deadline')} <b>Дедлайны для {group.code}</b>\n\n"
                 "Ближайших дедлайнов нет.\n\n"
                 "Добавить можно через <a href='https://nexora.digitaldrugs.tech'>Nexora</a>.",
+                parse_mode="HTML",
             )
             return
 
         formatted = [format_deadline(d) for d in deadlines]
         text = f"{ic('deadline')} <b>Дедлайны для {group.code}</b>\n\n" + "\n\n".join(formatted)
 
-    await screen.answer(message, text, cover="deadlines")
+    await message.answer(text, parse_mode="HTML")
