@@ -65,7 +65,7 @@ def unique_lessons(lessons: Iterable[DigestLesson]) -> list[DigestLesson]:
     return out
 
 
-def _deadline_when(deadline: datetime, today: date) -> str:
+def deadline_when(deadline: datetime, today: date) -> str:
     local = (deadline if deadline.tzinfo else deadline.replace(tzinfo=UTC)).astimezone(MOSCOW_TZ)
     days = (local.date() - today).days
     day = {0: "сегодня", 1: "завтра"}.get(days, local.strftime("%d.%m"))
@@ -85,8 +85,8 @@ def format_morning(
         lessons,
         deadlines,
         today,
-        header=f"{ic('morning')} <b>Сегодня</b>",
-        empty=f"{ic('morning')} <b>Сегодня пар нет</b>",
+        header=f"{ic('morning')} Сегодня",
+        empty=f"{ic('morning')} Сегодня пар нет",
     )
 
 
@@ -100,8 +100,8 @@ def format_evening(
         lessons,
         deadlines,
         today,
-        header=f"{ic('quiet')} <b>Завтра</b>",
-        empty=f"{ic('quiet')} <b>Завтра пар нет</b>",
+        header=f"{ic('quiet')} Завтра",
+        empty=f"{ic('quiet')} Завтра пар нет",
     )
 
 
@@ -113,8 +113,9 @@ def _format_day(
     header: str,
     empty: str,
 ) -> str:
+    """Rich HTML: заголовок, таблица пар, таблица дедлайнов."""
     lessons = unique_lessons(lessons)
-    lines: list[str] = []
+    parts: list[str] = []
 
     if lessons:
         n = len(lessons)
@@ -122,32 +123,34 @@ def _format_day(
         span = first.start.strftime("%H:%M")
         if last.end:
             span += f"–{last.end.strftime('%H:%M')}"
-        lines.append(f"{header} · {n} {plural(n, 'пара', 'пары', 'пар')}, {span}")
-        lines.append("")
+        parts.append(f"<h3>{header} · {n} {plural(n, 'пара', 'пары', 'пар')}, {span}</h3>")
+        rows = []
         for lesson in lessons:
-            details = [escape(shorten(lesson.subject))]
+            what = f"<b>{escape(shorten(lesson.subject))}</b>"
             if lesson.lesson_type:
-                details.append(escape(lesson.lesson_type.lower()))
-            if lesson.place:
-                details.append(f"{ic('room')} {escape(lesson.place)}")
-            lines.append(f"<b>{lesson.start.strftime('%H:%M')}</b>  " + " · ".join(details))
+                what += f" · <i>{escape(lesson.lesson_type.lower())}</i>"
+            rows.append(
+                f"<tr><td>{lesson.start.strftime('%H:%M')}</td><td>{what}</td>"
+                f"<td>{escape(lesson.place or '')}</td></tr>"
+            )
+        parts.append(f"<table compact striped>{''.join(rows)}</table>")
     else:
-        lines.append(empty)
+        parts.append(f"<h3>{empty}</h3>")
 
     if deadlines:
         shown = sorted(deadlines, key=lambda d: d.deadline)[:DEADLINE_MAX]
-        lines.append("")
-        lines.append(f"{ic('deadline')} <b>Дедлайны</b>")
-        for d in shown:
-            lines.append(
-                f"• {_deadline_when(d.deadline, today)} — {escape(shorten(d.title, 60))}"
-                f" <i>({escape(shorten(d.subject, 32))})</i>"
-            )
+        rows = [
+            f"<tr><td>{deadline_when(d.deadline, today)}</td>"
+            f"<td><b>{escape(shorten(d.title, 60))}</b></td>"
+            f"<td>{escape(shorten(d.subject, 32))}</td></tr>"
+            for d in shown
+        ]
+        parts.append(f"<h4>{ic('deadline')} Дедлайны</h4><table compact>{''.join(rows)}</table>")
         rest = len(deadlines) - len(shown)
         if rest > 0:
-            lines.append(f"…и ещё {rest}")
+            parts.append(f"<p><i>…и ещё {rest} — /deadlines</i></p>")
 
-    return "\n".join(lines)
+    return "".join(parts)
 
 
 def format_deadline_reminder(title: str, subject: str, deadline: datetime, hours: int) -> str:

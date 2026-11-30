@@ -1,3 +1,5 @@
+from typing import Any
+
 """Очередь на сдачу ЛР (#62). Тесты на настоящей PostgreSQL."""
 
 import uuid
@@ -346,7 +348,9 @@ class FakeCallback:
 
     @property
     def text(self) -> str:
-        return str(self.message.edit_text.call_args.args[0])
+        from src.gateways.telegram.rich import text_of
+
+        return text_of(str(self.message.edit_text.call_args.args[0]))
 
     @property
     def buttons(self) -> dict[str, str]:
@@ -380,7 +384,11 @@ async def bot(world: World, monkeypatch: pytest.MonkeyPatch) -> World:
     async def notify(_s: object, uid: uuid.UUID, text: str, buttons: list[tuple[str, str]]) -> None:
         world.sent.append((uid, text, buttons))
 
+    async def show(callback: Any, text: str, reply_markup: Any = None) -> None:
+        await callback.message.edit_text(text, reply_markup=reply_markup)
+
     monkeypatch.setattr(handlers, "get_session", session)
+    monkeypatch.setattr(handlers.rich, "show", show)
     monkeypatch.setattr(queue_service, "telegram_notify", notify)
     monkeypatch.setattr(handlers, "_today", lambda: datetime.combine(DAY, time(9, 0)))
     return world
@@ -440,17 +448,17 @@ async def test_bot_full_flow(bot: World) -> None:
     assert "Ждём ответа" in cb.text
     swap_cb = bot.sent[-1][2][0][1]
     cb = await press(anna, swap_cb)
-    assert cb.text.index("<b>Вы</b>") > cb.text.index("vera")
+    assert cb.text.index("· Вы ·") > cb.text.index("vera")
 
     cb = await press(head, f"q:st:{qid}")
-    assert "Сдаёт: vera" in cb.text
+    assert "сдаёт · vera" in cb.text
     cb = await press(head, cb.buttons["✅ Сдал"])
-    assert "Сдаёт: boris" in cb.text and "Сдали: 1" in cb.text
+    assert "сдаёт · boris" in cb.text and "Сдали: 1" in cb.text
     cb = await press(boris, f"q:v:{qid}")
     assert "Ваша очередь" in cb.text
     cb = await press(head, f"q:v:{qid}")
     cb = await press(head, cb.buttons["🚶 Нет на месте"])
-    assert "Сдаёт: anna" in cb.text
+    assert "сдаёт · anna" in cb.text
 
     cb = await press(boris, f"q:x:{qid}")
     cb = await press(head, f"q:cl:{qid}")

@@ -13,6 +13,7 @@ from apscheduler.triggers.cron import CronTrigger
 
 from src.core.models.notification import NotificationType
 from src.core.services import notify_prefs as np
+from src.gateways.telegram import rich
 from src.shared.emoji import icon_id
 
 logger = logging.getLogger(__name__)
@@ -366,12 +367,11 @@ async def _send_daily_digest(slot: str) -> None:
                         continue
                     bot = bot or await get_bot()
                     try:
-                        await bot.send_message(
-                            chat_id=int(identity.external_id),
-                            text=fmt(lessons, deadlines, today),
-                            parse_mode="HTML",
-                            disable_web_page_preview=True,
-                            reply_markup=mute_keyboard(NotificationType.DIGEST),
+                        await rich.send(
+                            bot,
+                            int(identity.external_id),
+                            fmt(lessons, deadlines, today),
+                            mute_keyboard(NotificationType.DIGEST),
                         )
                     except Exception as e:
                         logger.warning(

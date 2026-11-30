@@ -6,6 +6,7 @@ from aiogram.types import InlineKeyboardMarkup
 
 from src.core.models.notification import NotificationType as T
 from src.gateways.telegram.handlers import notify as n
+from src.gateways.telegram.rich import text_of
 
 
 def _callbacks(kb: InlineKeyboardMarkup) -> list[str]:
@@ -33,9 +34,10 @@ def test_wizard_offers_three_levels() -> None:
 
 def test_default_screen_is_quiet() -> None:
     text, kb = n.settings_view(n.Prefs({}, {}))
-    assert "<b>Дедлайны</b> · за сутки и за 3 часа, если не сдано" in text
-    assert "<b>Сводка</b> · выключена" in text
-    assert "<b>Перед парой</b> · выключено" in text
+    plain = text_of(text)
+    assert "Дедлайны · за сутки и за 3 часа, если не сдано" in plain
+    assert "Сводка · выключена" in plain
+    assert "Перед парой · выключено" in plain
     labels = _texts(kb)
     assert "Сводка: выкл" in labels
     assert "Перед парой: выкл" in labels
@@ -52,16 +54,16 @@ def test_screen_shows_choices_when_enabled() -> None:
     labels = _texts(kb)
     assert "· 07:30 ·" in labels
     assert "· за 10 мин ·" in labels
-    assert "<b>Сводка</b> · каждый день в 07:30, пары на сегодня" in text
+    assert "Сводка · каждый день в 07:30, пары на сегодня" in text_of(text)
 
 
 def test_everything_off_reads_plainly() -> None:
     p = n.Prefs({T.DEADLINE: False}, {"notify": {"quiet": "off"}})
-    assert n.summary(p).splitlines() == [
-        "⏰ <b>Дедлайны</b> · выключены",
-        "📅 <b>Сводка</b> · выключена",
-        "🔔 <b>Перед парой</b> · выключено",
-        "🌙 <b>Тишина</b> · нет",
+    assert text_of(n.summary(p)).splitlines() == [
+        "⏰ Дедлайны · выключены",
+        "📅 Сводка · выключена",
+        "🔔 Перед парой · выключено",
+        "🌙 Тишина · нет",
     ]
 
 
@@ -83,3 +85,14 @@ def np_all() -> dict[T, bool]:
     from src.core.services.notify_prefs import PRESETS
 
     return PRESETS["all"]
+
+
+def test_rich_from_text_keeps_lines_and_lists() -> None:
+    from src.gateways.telegram.rich import from_text, plain
+
+    assert from_text("Раз\n\n• два\n• три\nчетыре") == (
+        "<p>Раз</p><ul><li>два</li><li>три</li></ul><p>четыре</p>"
+    )
+    assert from_text("<h3>Уже rich</h3>") == "<h3>Уже rich</h3>"
+    # запасной путь: таблица становится строками через точку
+    assert plain("<table><tr><td>a</td><td>b</td></tr></table>") == "a · b"

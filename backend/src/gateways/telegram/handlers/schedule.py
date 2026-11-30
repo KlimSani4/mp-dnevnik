@@ -1,5 +1,6 @@
 """Schedule command handlers."""
 
+import logging
 import re
 from datetime import date, datetime, timedelta, timezone
 from html import escape
@@ -9,9 +10,12 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
+from src.core.services.daily_digest import deadline_when, plural
+from src.gateways.telegram import rich
 from src.gateways.telegram.ui import button
 from src.shared.emoji import ic
 
+logger = logging.getLogger(__name__)
 router = Router(name="schedule")
 
 MOSCOW_TZ = timezone(timedelta(hours=3))
@@ -44,51 +48,70 @@ def extract_link(raw_data: Any) -> str | None:
     return None
 
 
-def format_entry_full(entry: dict[str, Any]) -> str:
-    """Format one schedule entry — rich format with link."""
-    subject = entry.get("subject") or {}
-    name = subject.get("name", "—") if isinstance(subject, dict) else str(subject)
-    lesson_type = entry.get("lesson_type") or ""
-    start = str(entry.get("start_time", ""))[:5]
-    end = str(entry.get("end_time", ""))[:5]
-    teacher = entry.get("teacher") or ""
-    location = entry.get("location") or ""
-    room = entry.get("room") or ""
-    raw = entry.get("raw_data")
-    link = extract_link(raw)
+MONTHS_GEN = (
+    "января",
+    "февраля",
+    "марта",
+    "апреля",
+    "мая",
+    "июня",
+    "июля",
+    "августа",
+    "сентября",
+    "октября",
+    "ноября",
+    "декабря",
+)
 
-    title = f"<b>{start}–{end}</b>  {escape(name)}"
-    if lesson_type:
-        title += f" <i>· {escape(lesson_type.lower())}</i>"
-    lines = [title]
-    where = []
-    if teacher:
-        where.append(f"{ic('teacher')} {escape(teacher)}")
-    if room and location:
-        where.append(f"{ic('room')} {escape(room)}, {escape(location)}")
-    elif location:
-        where.append(f"{ic('room')} {escape(location)}")
-    if where:
-        lines.append(" · ".join(where))
-    if link:
-        lines.append(f'{ic("online")} <a href="{escape(link, quote=True)}">Подключиться</a>')
 
-    return "\n".join(lines)
+def short_name(full: str) -> str:
+    """«Иванов Иван Иванович» → «Иванов И. И.»"""
+    parts = full.split()
+    if len(parts) < 2 or any(p.endswith(".") for p in parts[1:]):
+        return full
+    return parts[0] + " " + " ".join(p[0] + "." for p in parts[1:3])
+
+
+def _hm(value: Any) -> str:
+    return str(value or "")[:5]
 
 
 def format_day_full(target_date: date, entries: list[dict[str, Any]], group_code: str) -> str:
-    """День расписания: заголовок с датой, пары блоками."""
-    weekday_name = WEEKDAY_NAMES.get(target_date.isoweekday(), "")
-    header = (
-        f"{ic('digest')} <b>{weekday_name}, {target_date.strftime('%d.%m')}</b>"
-        f" · {escape(group_code)}\n"
+    """День расписания (rich HTML): таблица пар, преподаватели — в раскрывашке."""
+    weekday = WEEKDAY_NAMES.get(target_date.isoweekday(), "")
+    title = (
+        f"<h3>{ic('digest')} {weekday}, {target_date.day} {MONTHS_GEN[target_date.month - 1]}</h3>"
     )
-
     if not entries:
-        return header + "\nПар нет"
+        return f"{title}<p><i>{escape(group_code)}</i></p><p>Пар нет.</p>"
 
-    blocks = [format_entry_full(e) for e in entries]
-    return header + "\n" + "\n\n".join(blocks)
+    n = len(entries)
+    span = f"{_hm(entries[0].get('start_time'))}–{_hm(entries[-1].get('end_time'))}"
+    rows, teachers = [], []
+    for e in entries:
+        subject = e.get("subject") or {}
+        name = subject.get("name", "—") if isinstance(subject, dict) else str(subject)
+        kind = (e.get("lesson_type") or "").lower()
+        link = extract_link(e.get("raw_data"))
+        room = e.get("room") or e.get("location") or ""
+        where = f'<a href="{escape(link, quote=True)}">онлайн</a>' if link else escape(room) or "—"
+        what = f"<b>{escape(name)}</b>" + (f" · <i>{escape(kind)}</i>" if kind else "")
+        rows.append(
+            f"<tr><td>{_hm(e.get('start_time'))}–{_hm(e.get('end_time'))}</td>"
+            f"<td>{what}</td><td>{where}</td></tr>"
+        )
+        if e.get("teacher"):
+            teachers.append(
+                f"<li>{_hm(e.get('start_time'))} {escape(name)} — "
+                f"{escape(short_name(e['teacher']))}</li>"
+            )
+    out = (
+        f"{title}<p><i>{escape(group_code)} · {n} {plural(n, 'пара', 'пары', 'пар')}, "
+        f"{span}</i></p><table compact striped>{''.join(rows)}</table>"
+    )
+    if teachers:
+        out += f"<details><summary>{ic('teacher')} Преподаватели</summary><ul>{''.join(teachers)}</ul></details>"
+    return out
 
 
 def schedule_keyboard(target_date: date) -> InlineKeyboardMarkup:
@@ -158,11 +181,11 @@ async def _render_schedule(
         )
         entries = [e.model_dump() for e in day.entries] if day.entries else []
         text = format_day_full(target_date, entries, group.code)
-    except Exception as exc:
+    except Exception:
+        logger.exception("schedule load failed")
         text = (
-            f"{ic('digest')} <b>Расписание для {group.code}</b>\n\n"
-            f"Не удалось загрузить расписание. Попробуй позже.\n"
-            f"<code>{exc}</code>"
+            f"<h3>{ic('digest')} Расписание {escape(group.code)}</h3>"
+            "<p>Не удалось загрузить расписание. Попробуйте через пару минут.</p>"
         )
 
     return text, schedule_keyboard(target_date)
@@ -194,9 +217,7 @@ async def cmd_schedule(message: Message) -> None:
 
         text, keyboard = await _render_schedule(session, identity, group, today_moscow())
 
-    await message.answer(
-        text, parse_mode="HTML", disable_web_page_preview=True, reply_markup=keyboard
-    )
+    await rich.answer(message, text, keyboard)
 
 
 @router.message(Command("today"))
@@ -225,9 +246,7 @@ async def cmd_today(message: Message) -> None:
 
         text, keyboard = await _render_schedule(session, identity, group, today_moscow())
 
-    await message.answer(
-        text, parse_mode="HTML", disable_web_page_preview=True, reply_markup=keyboard
-    )
+    await rich.answer(message, text, keyboard)
 
 
 @router.message(Command("tomorrow"))
@@ -257,9 +276,7 @@ async def cmd_tomorrow(message: Message) -> None:
         tomorrow = today_moscow() + timedelta(days=1)
         text, keyboard = await _render_schedule(session, identity, group, tomorrow)
 
-    await message.answer(
-        text, parse_mode="HTML", disable_web_page_preview=True, reply_markup=keyboard
-    )
+    await rich.answer(message, text, keyboard)
 
 
 @router.callback_query(F.data.startswith("sched:"))
@@ -288,29 +305,19 @@ async def cb_schedule(callback: CallbackQuery) -> None:
 
         text, keyboard = await _render_schedule(session, identity, group, target_date)
 
-    await callback.message.edit_text(  # type: ignore[union-attr]
-        text,
-        parse_mode="HTML",
-        disable_web_page_preview=True,
-        reply_markup=keyboard,
-    )
     await callback.answer()
+    await rich.show(callback, text, keyboard)
 
 
 def format_deadline(assignment: Any) -> str:
-    subject_name = assignment.subject.name if assignment.subject else "Неизвестно"
-    deadline_str = assignment.deadline.strftime("%d.%m %H:%M") if assignment.deadline else "—"
+    """Строка таблицы /deadlines: срок, задание, предмет."""
+    subject_name = assignment.subject.name if assignment.subject else "—"
+    when = deadline_when(assignment.deadline, today_moscow()) if assignment.deadline else "—"
     urgent = getattr(assignment, "priority", "normal") in ("urgent", "high")
-    mark = f"{ic('urgent')} " if urgent else ""
-
-    lines = [f"{mark}<b>{escape(assignment.title)}</b>"]
-    lines.append(f"{ic('subject')} {escape(subject_name)} · {ic('deadline')} {deadline_str}")
-    if assignment.description:
-        desc = assignment.description[:120]
-        if len(assignment.description) > 120:
-            desc += "…"
-        lines.append(f"<i>{escape(desc)}</i>")
-    return "\n".join(lines)
+    title = f"<b>{escape(assignment.title)}</b>"
+    if urgent:
+        title = f"{ic('urgent')} {title}"
+    return f"<tr><td>{when}</td><td>{title}</td><td>{escape(subject_name)}</td></tr>"
 
 
 @router.message(Command("deadlines"))
@@ -342,15 +349,21 @@ async def cmd_deadlines(message: Message) -> None:
         deadlines = await assignment_repo.get_upcoming_deadlines(group.id, days=14, limit=10)
 
         if not deadlines:
-            await message.answer(
-                f"{ic('deadline')} <b>Дедлайны для {group.code}</b>\n\n"
-                "Ближайших дедлайнов нет.\n\n"
-                "Добавить можно через <a href='https://nexora.digitaldrugs.tech'>Nexora</a>.",
-                parse_mode="HTML",
+            await rich.answer(
+                message,
+                f"<h3>{ic('deadline')} Дедлайны</h3>"
+                f"<p><i>{escape(group.code)} · ближайшие две недели</i></p>"
+                "<p>Ближайших дедлайнов нет.</p>"
+                "<footer>Добавить задание — на "
+                "<a href='https://nexora.digitaldrugs.tech'>сайте</a></footer>",
             )
             return
 
-        formatted = [format_deadline(d) for d in deadlines]
-        text = f"{ic('deadline')} <b>Дедлайны для {group.code}</b>\n\n" + "\n\n".join(formatted)
+        rows = "".join(format_deadline(d) for d in deadlines)
+        text = (
+            f"<h3>{ic('deadline')} Дедлайны</h3>"
+            f"<p><i>{escape(group.code)} · ближайшие две недели</i></p>"
+            f"<table compact striped>{rows}</table>"
+        )
 
-    await message.answer(text, parse_mode="HTML")
+    await rich.answer(message, text)

@@ -79,6 +79,6 @@ async def test_wizard_quiet_path_is_two_steps(sim: BotSim) -> None:
     await u.press("23:00")
     done = u.last().text
     assert "Уведомления настроены" in done
-    assert "<b>Сводка</b> · выключена" in done
+    assert "<td>выключена</td>" in done.split("Сводка", 1)[1][:40]
     await u.send("/start")
     assert "Настроить уведомления" not in " ".join(u.last().buttons())

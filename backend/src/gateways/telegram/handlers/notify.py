@@ -19,6 +19,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 from src.core.models.notification import NotificationType as T
 from src.core.services import class_reminder as cr
 from src.core.services import notify_prefs as np
+from src.gateways.telegram import rich
 from src.gateways.telegram.deps import get_session
 from src.shared.emoji import ic, icon_id
 
@@ -145,20 +146,22 @@ def _steps(p: Prefs | None) -> int:
 
 
 def _head(step: int, total: int, title: str, icon: str) -> str:
-    return f"{ic(icon)} <b>{title}</b>\n<i>Шаг {step} из {total}</i>"
+    return f"<h3>{ic(icon)} {title}</h3><p><i>Шаг {step} из {total}</i></p>"
 
 
 def wizard_mode() -> tuple[str, InlineKeyboardMarkup]:
     text = (
-        f"{ic('class')} <b>Что присылать</b>\n"
-        "<i>Шаг 1. Потом можно поменять в /notify</i>\n\n"
-        f"{ic('deadline')} <b>Только важное</b>\n"
-        "Дедлайн по заданию, которое вы ещё не сдали. За сутки и за 3 часа. "
-        "Расписание смотрите сами, когда нужно: /schedule\n\n"
-        f"{ic('digest')} <b>Важное и сводка</b>\n"
-        "Плюс одно сообщение в день: пары и ближайшие дедлайны.\n\n"
-        f"{ic('class')} <b>Всё</b>\n"
-        "Плюс напоминание перед каждой парой — с аудиторией или ссылкой на вебинар."
+        f"<h3>{ic('class')} Что присылать</h3>"
+        "<p><i>Шаг 1 · потом можно поменять в /notify</i></p>"
+        "<table compact>"
+        f"<tr><td>{ic('deadline')} <b>Только важное</b></td>"
+        "<td>Дедлайн по заданию, которое вы ещё не сдали: за сутки и за 3 часа</td></tr>"
+        f"<tr><td>{ic('digest')} <b>Важное и сводка</b></td>"
+        "<td>Плюс одно сообщение в день: пары и ближайшие дедлайны</td></tr>"
+        f"<tr><td>{ic('class')} <b>Всё</b></td>"
+        "<td>Плюс напоминание перед каждой парой — с аудиторией или ссылкой на вебинар</td></tr>"
+        "</table>"
+        "<footer>Расписание всегда под рукой: /schedule</footer>"
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
@@ -172,8 +175,9 @@ def wizard_mode() -> tuple[str, InlineKeyboardMarkup]:
 
 def wizard_time(total: int) -> tuple[str, InlineKeyboardMarkup]:
     text = (
-        f"{_head(2, total, 'Когда присылать сводку', 'digest')}\n\n"
-        "Утром — пары на сегодня. Вечером — на завтра, чтобы с вечера знать, к которой паре вставать."
+        f"{_head(2, total, 'Когда присылать сводку', 'digest')}"
+        "<p>Утром — пары на сегодня. Вечером — на завтра, чтобы с вечера знать, "
+        "к которой паре вставать.</p>"
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
@@ -189,8 +193,8 @@ def wizard_time(total: int) -> tuple[str, InlineKeyboardMarkup]:
 
 def wizard_remind(total: int) -> tuple[str, InlineKeyboardMarkup]:
     text = (
-        f"{_head(3, total, 'Напоминание перед парой', 'class')}\n\n"
-        "За сколько минут? В сообщении будет аудитория, а для онлайн-пары — ссылка."
+        f"{_head(3, total, 'Напоминание перед парой', 'class')}"
+        "<p>За сколько минут? В сообщении будет аудитория, а для онлайн-пары — ссылка.</p>"
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
@@ -205,9 +209,9 @@ def wizard_remind(total: int) -> tuple[str, InlineKeyboardMarkup]:
 
 def wizard_quiet(total: int) -> tuple[str, InlineKeyboardMarkup]:
     text = (
-        f"{_head(total, total, 'Когда не беспокоить', 'quiet')}\n\n"
-        "В эти часы бот молчит совсем. Напоминание за 3 часа, если попадёт на ночь, не придёт — "
-        "но за сутки вы о дедлайне уже узнаете."
+        f"{_head(total, total, 'Когда не беспокоить', 'quiet')}"
+        "<p>В эти часы бот молчит совсем. Напоминание за 3 часа, если попадёт на ночь, "
+        "не придёт — но за сутки вы о дедлайне уже узнаете.</p>"
     )
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
@@ -223,7 +227,7 @@ def wizard_quiet(total: int) -> tuple[str, InlineKeyboardMarkup]:
 
 def summary(p: Prefs) -> str:
     def line(icon: str, name: str, value: str) -> str:
-        return f"{ic(icon)} <b>{name}</b> · {value}"
+        return f"<tr><td>{ic(icon)} <b>{name}</b></td><td>{value}</td></tr>"
 
     deadline = "за сутки и за 3 часа, если не сдано" if p.on(T.DEADLINE) else "выключены"
     if p.on(T.DIGEST):
@@ -233,22 +237,21 @@ def summary(p: Prefs) -> str:
         digest = "выключена"
     remind = f"за {p.minutes} минут" if p.on(T.CLASS_REMINDER) else "выключено"
     quiet = "нет" if p.quiet == "off" else np.format_quiet(p.quiet)
-    return "\n".join(
-        [
-            line("deadline", "Дедлайны", deadline),
-            line("digest", "Сводка", digest),
-            line("class", "Перед парой", remind),
-            line("quiet", "Тишина", quiet),
-        ]
-    )
+    rows = [
+        line("deadline", "Дедлайны", deadline),
+        line("digest", "Сводка", digest),
+        line("class", "Перед парой", remind),
+        line("quiet", "Тишина", quiet),
+    ]
+    return "<table compact striped>" + "".join(rows) + "</table>"
 
 
 def wizard_done(p: Prefs) -> tuple[str, InlineKeyboardMarkup]:
     text = (
-        f"{ic('done')} <b>Уведомления настроены</b>\n\n"
-        f"{summary(p)}\n\n"
-        "Если какие-то уведомления начнут мешать — под каждым есть кнопка, "
-        "чтобы выключить именно их. Всё остальное — в /notify"
+        f"<h3>{ic('done')} Уведомления настроены</h3>"
+        f"{summary(p)}"
+        "<footer>Начнут мешать — под каждым уведомлением есть кнопка, чтобы выключить "
+        "именно его. Всё остальное — в /notify</footer>"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[[_btn("Изменить", _set("open", "-"))]])
     return text, kb
@@ -270,7 +273,7 @@ async def on_wizard(callback: CallbackQuery, callback_data: WizCb) -> None:
         if isinstance(callback.message, Message):
             await _drop_button(callback.message, callback.data or "")
             text, kb = wizard_mode()
-            await callback.message.answer(text, reply_markup=kb)
+            await rich.answer(callback.message, text, kb)
         return
     elif step == "mode" and value in np.PRESETS:
         await save_prefs(tg_id, np.PRESETS[value])
@@ -317,9 +320,9 @@ def _choice(label: str, data: str, selected: bool) -> InlineKeyboardButton:
 
 def settings_view(p: Prefs) -> tuple[str, InlineKeyboardMarkup]:
     text = (
-        f"{ic('class')} <b>Уведомления</b>\n\n"
-        f"{summary(p)}\n\n"
-        "<i>Расписание — /schedule, дедлайны — /deadlines</i>"
+        f"<h3>{ic('class')} Уведомления</h3>"
+        f"{summary(p)}"
+        "<footer>Расписание — /schedule, дедлайны — /deadlines</footer>"
     )
     rows: list[list[InlineKeyboardButton]] = [
         [_toggle("Дедлайны", "deadline", p.on(T.DEADLINE), "deadline")],
@@ -410,7 +413,7 @@ async def cmd_notify(message: Message) -> None:
         await message.answer("Сначала войдите в Nexora: /start")
         return
     text, kb = settings_view(p) if np.is_setup_done(p.settings) else wizard_mode()
-    await message.answer(text, reply_markup=kb)
+    await rich.answer(message, text, kb)
 
 
 # ─── Кнопки под уведомлениями ───
@@ -507,14 +510,4 @@ async def _drop_button(message: Message, data: str) -> None:
 
 
 async def _show(callback: CallbackQuery, text: str, markup: InlineKeyboardMarkup) -> None:
-    """Обновить сообщение на месте; если его уже нельзя править — прислать новое."""
-    msg = callback.message
-    if isinstance(msg, Message):
-        try:
-            await msg.edit_text(text, reply_markup=markup)
-            return
-        except TelegramBadRequest as e:
-            if "not modified" in str(e):
-                return
-            logger.debug("edit_text failed, sending new message", exc_info=True)
-    await callback.bot.send_message(callback.from_user.id, text, reply_markup=markup)  # type: ignore[union-attr]
+    await rich.show(callback, text, markup)

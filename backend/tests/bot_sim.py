@@ -29,6 +29,7 @@ from aiogram.methods import (
     EditMessageText,
     GetMe,
     SendMessage,
+    SendRichMessage,
     TelegramMethod,
 )
 from aiogram.types import (
@@ -116,11 +117,23 @@ class FakeSession(BaseSession):
             )
             chat.messages[mid] = Shown(mid, method.text, markup)
             return self.sim.message(int(method.chat_id), mid, method.text, markup)
+        if isinstance(method, SendRichMessage):
+            chat = self.sim.chat(int(method.chat_id or 0))
+            mid = next(self.sim.ids)
+            markup = (
+                method.reply_markup
+                if isinstance(method.reply_markup, InlineKeyboardMarkup)
+                else None
+            )
+            html = method.rich_message.html or ""
+            chat.messages[mid] = Shown(mid, html, markup)
+            return self.sim.message(int(method.chat_id or 0), mid, html, markup)
         if isinstance(method, EditMessageText):
             chat = self.sim.chat(int(method.chat_id or 0))
             shown = chat.messages[int(method.message_id or 0)]
+            text = method.rich_message.html if method.rich_message else method.text
             shown.text, shown.markup, shown.edits = (
-                method.text,
+                text or "",
                 method.reply_markup,
                 shown.edits + 1,
             )

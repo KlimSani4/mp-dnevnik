@@ -22,10 +22,25 @@ from sqlalchemy.ext.asyncio import (
 from src.core.models.base import Base
 from src.core.models.group import Group, Student, StudentRole
 from src.core.models.user import Identity, User
+from src.gateways.telegram import rich
 from src.gateways.telegram.handlers import callbacks, guide, settings, start
 from tests.conftest import TEST_DATABASE_URL
 
 RASP = {"241-327", "241-3211"}
+
+
+@pytest.fixture(autouse=True)
+def text_screens(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Проверяем логику групп, а не вёрстку: rich-экраны уходят в подменённые answer/edit_text."""
+
+    async def answer(message: Any, text: str, reply_markup: Any = None, **_: Any) -> Any:
+        return await message.answer(text, reply_markup=reply_markup)
+
+    async def show(callback: Any, text: str, reply_markup: Any = None, **_: Any) -> None:
+        await callback.message.edit_text(text, reply_markup=reply_markup)
+
+    monkeypatch.setattr(rich, "answer", answer)
+    monkeypatch.setattr(rich, "show", show)
 
 
 @pytest.fixture
@@ -129,18 +144,18 @@ async def test_settings_without_group_then_create() -> None:
 
     m, st = _message(2, "241-3211"), _state()
     await callbacks.process_group_input(m, st)
-    assert "вы — староста" in m.answer.call_args.args[0]
+    assert "Вы — староста" in m.answer.call_args.args[0]
     st.clear.assert_awaited()
 
     text, kb = await settings.settings_view(2, "Ана")
-    assert "241-3211</b> — староста" in text
+    assert "241-3211</b> · староста" in text
     assert "Выйти из 241-3211" in _buttons(kb)
 
 
 async def test_join_existing_then_leave(maker: async_sessionmaker[AsyncSession]) -> None:
     m = _message(2, "241-327")
     await callbacks.process_group_input(m, _state())
-    assert "Заявка в группу" in m.answer.call_args.args[0]
+    assert "Заявка отправлена" in m.answer.call_args.args[0]
     text, _ = await settings.settings_view(2, "Ана")
     assert "ждёт подтверждения" in text
 
@@ -163,14 +178,13 @@ async def test_starosta_is_warned_before_leaving() -> None:
 
 @pytest.mark.usefixtures("maker")
 async def test_start_and_guide() -> None:
-    kb = guide.menu_keyboard()
-    sections = [d for d in _buttons(kb).values() if d.startswith("guide:")]
-    assert len(sections) == len(guide.SECTIONS)
-    for data in [*sections, "guide:menu"]:
-        cb = _callback(2, data)
+    # все темы — раскрывашками в одном сообщении; кнопка темы открывает её
+    for key, *_ in [*guide.SECTIONS, ("menu",)]:
+        cb = _callback(2, f"guide:{key}")
         await guide.callback_guide(cb)
         text = cb.message.edit_text.call_args.args[0]
-        assert text.startswith(("❓", "👥", "📅", "✏️", "📋", "📚", "🌐"))
+        assert text.count("<details") == len(guide.SECTIONS)
+        assert text.count("<details open>") == (0 if key == "menu" else 1)
         _buttons(cb.message.edit_text.call_args.kwargs["reply_markup"])
 
     m = _message(2)
@@ -186,12 +200,12 @@ async def test_bot_switches_group_with_confirmation(
 
     m, st = _message(2, "241-3211"), _state()
     await callbacks.process_group_input(m, st)
-    assert "только в одной группе" in m.answer.call_args.args[0]
+    assert "только в одной" in m.answer.call_args.args[0]
     switch = _buttons(m.answer.call_args.kwargs["reply_markup"])["Сменить на 241-3211"]
 
     cb = _callback(2, switch)
     await callbacks.callback_switch_group(cb)
-    assert "вы — староста" in cb.message.edit_text.call_args.args[0]
+    assert "Вы — староста" in cb.message.edit_text.call_args.args[0]
     async with maker() as s:
         codes = (
             (
@@ -232,7 +246,7 @@ async def test_bot_start_with_invite(
 
     m = _message(2, "/start join_invite-token-1")
     await start.cmd_start(m)
-    assert "Заявка в группу <b>241-327</b>" in m.answer.call_args.args[0]
+    assert "Староста группы <b>241-327</b>" in m.answer.call_args.args[0]
     async with maker() as s:
         st = (
             await s.execute(

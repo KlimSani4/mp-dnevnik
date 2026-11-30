@@ -2,7 +2,6 @@
 
 import logging
 import re
-from html import escape
 
 import httpx
 from aiogram import Router
@@ -10,8 +9,10 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import InlineKeyboardMarkup, Message
 
 from src.core.services.auth import AuthService
+from src.gateways.telegram import rich
 from src.gateways.telegram.deps import get_session
 from src.gateways.telegram.handlers.notify import wizard_button
+from src.gateways.telegram.rich import esc
 from src.gateways.telegram.ui import button
 from src.shared.emoji import ic
 
@@ -30,6 +31,16 @@ COMMANDS: list[tuple[str, str]] = [
     ("guide", "как работает Nexora"),
     ("help", "список команд"),
 ]
+
+_COMMAND_ICONS = {
+    "schedule": "digest",
+    "deadlines": "deadline",
+    "queue": "queue",
+    "notify": "class",
+    "settings": "settings",
+    "guide": "help",
+}
+HOME_COMMANDS = [(_COMMAND_ICONS[c], c, d) for c, d in COMMANDS if c in _COMMAND_ICONS]
 
 # Auth tokens are URL-safe base64 strings (no special chars except - and _)
 _AUTH_TOKEN_RE = re.compile(r"^[A-Za-z0-9_\-]{16,}$")
@@ -108,18 +119,20 @@ async def cmd_start(message: Message) -> None:
         await _join_by_invite(message, invite)
         return
 
-    from src.gateways.telegram.handlers.settings import _my_groups
+    from src.gateways.telegram.handlers.settings import ROLE_TITLES, _my_groups
 
     groups = await _my_groups(tg_user.id) or []
     if groups:
+        code, role, verified = groups[0]
+        status = ROLE_TITLES.get(role, role) if verified else "заявка ждёт старосту"
+        rows = "".join(
+            f"<tr><td>{ic(icon)} /{cmd}</td><td>{what}</td></tr>"
+            for icon, cmd, what in HOME_COMMANDS
+        )
         welcome_text = (
-            f"<b>С возвращением, {escape(tg_user.first_name)}</b>\n\n"
-            f"{ic('digest')} /schedule — пары на сегодня\n"
-            f"{ic('deadline')} /deadlines — что скоро сдавать\n"
-            f"{ic('queue')} /queue — очередь на сдачу лабораторных\n"
-            f"{ic('class')} /notify — что и когда присылать\n"
-            f"{ic('settings')} /settings — группа и аккаунт\n"
-            f"{ic('help')} /guide — как всё устроено"
+            f"<h3>С возвращением, {esc(tg_user.first_name)}</h3>"
+            f"<p>{ic('group')} <b>{esc(code)}</b> · {status}</p>"
+            f"<table compact>{rows}</table>"
         )
         setup = [] if await _setup_done(tg_user.id) else [[wizard_button()]]
         keyboard = InlineKeyboardMarkup(
@@ -131,13 +144,14 @@ async def cmd_start(message: Message) -> None:
         )
     else:
         welcome_text = (
-            f"Привет, {escape(tg_user.first_name)}! Я бот <b>Nexora</b> — расписание, задания "
-            "и дедлайны группы Московского Политеха в одном месте.\n\n"
-            "<b>Как начать</b>\n"
-            "1. Укажите группу — расписание подтянется само.\n"
-            "2. Староста подтвердит, что вы из группы. Если вы первый — станете старостой.\n"
-            "3. Дальше бот пишет только по делу: напомнит о дедлайнах. Остальное — по запросу.\n\n"
-            "Начнём с группы."
+            f"<h3>Привет, {esc(tg_user.first_name)}</h3>"
+            "<p><b>Nexora</b> — расписание, задания и дедлайны группы Московского Политеха "
+            "в одном месте.</p>"
+            "<ol>"
+            "<li>Укажите группу — расписание подтянется само.</li>"
+            "<li>Староста подтвердит, что вы из группы. Если вы первый — станете старостой.</li>"
+            "<li>Дальше бот пишет только по делу: напомнит о дедлайнах. Остальное — по запросу.</li>"
+            "</ol>"
         )
         keyboard = InlineKeyboardMarkup(
             inline_keyboard=[
@@ -150,7 +164,7 @@ async def cmd_start(message: Message) -> None:
             ]
         )
 
-    await message.answer(welcome_text, parse_mode="HTML", reply_markup=keyboard)
+    await rich.answer(message, welcome_text, keyboard)
 
 
 async def _join_by_invite(message: Message, token: str) -> None:
@@ -176,7 +190,7 @@ async def _join_by_invite(message: Message, token: str) -> None:
         )
         return
     text, markup, _ = await _join(tg_user.id, code, joined_via="invite")
-    await message.answer(text, reply_markup=markup)
+    await rich.answer(message, text, markup)
 
 
 async def _setup_done(tg_id: int) -> bool:
@@ -190,12 +204,13 @@ async def _setup_done(tg_id: int) -> bool:
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
     """/help — команды и куда идти дальше."""
-    await message.answer(
-        "<b>Команды</b>\n\n"
-        + "\n".join(f"/{c} — {d}" for c, d in COMMANDS)
-        + "\n\nНе понятно, как всё устроено? /guide — коротко по темам.\n"
-        "Вопрос или ошибка — Настройки → «Поддержка» на сайте.",
-        reply_markup=InlineKeyboardMarkup(
+    rows = "".join(f"<tr><td>/{c}</td><td>{d}</td></tr>" for c, d in COMMANDS)
+    await rich.answer(
+        message,
+        f"<h3>Команды</h3><table compact striped>{rows}</table>"
+        "<footer>Как всё устроено — /guide. Вопрос или ошибка — Настройки → «Поддержка» "
+        "на сайте.</footer>",
+        InlineKeyboardMarkup(
             inline_keyboard=[[button("Как это работает", "help", callback_data="guide:menu")]]
         ),
     )

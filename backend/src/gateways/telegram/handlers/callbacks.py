@@ -10,6 +10,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from src.core.services.group import GroupService
+from src.gateways.telegram import rich
 from src.gateways.telegram.deps import get_session
 from src.gateways.telegram.handlers.notify import wizard_button
 from src.gateways.telegram.ui import button
@@ -30,13 +31,14 @@ async def callback_settings_group(callback: CallbackQuery, state: FSMContext) ->
     """Попросить номер группы."""
     await callback.answer()
     await state.set_state(GroupSelection.waiting_for_group)
-    await callback.message.answer(  # type: ignore[union-attr]
-        f"{ic('group')} <b>Ваша группа</b>\n\n"
-        "Напишите номер, как в расписании Политеха: например, <code>241-327</code> "
-        "или <code>24А-431</code>.\n\n"
-        "• Если группа уже есть в Nexora — отправим заявку старосте.\n"
-        "• Если вы первый из группы — создадим её, а вы станете старостой.\n\n"
-        "Передумали — /cancel"
+    await rich.answer(
+        callback.message,  # type: ignore[arg-type]
+        f"<h3>{ic('group')} Ваша группа</h3>"
+        "<p>Напишите номер, как в расписании Политеха: например, <code>241-327</code> "
+        "или <code>24А-431</code>.</p><ul>"
+        "<li>Если группа уже есть в Nexora — отправим заявку старосте.</li>"
+        "<li>Если вы первый из группы — создадим её, а вы станете старостой.</li></ul>"
+        "<footer>Передумали — /cancel</footer>",
     )
 
 
@@ -66,11 +68,12 @@ async def _join(
         current = str(e.extra.get("current_group", ""))
         target = group_code.strip()
         text = (
-            f"Вы уже в группе <b>{escape(current)}</b>. В Nexora можно состоять только "
-            "в одной группе.\n\n"
-            f"Сменить на <b>{escape(target)}</b>? Расписание станет расписанием новой группы, "
-            "ваши личные события останутся. Отметки заданий и прогресс по предметам "
-            f"в {escape(current)} пропадут."
+            f"<h3>{ic('refresh')} Сменить группу?</h3>"
+            f"<p>Вы уже в группе <b>{escape(current)}</b>, а в Nexora можно состоять только "
+            "в одной.</p>"
+            f"<p>Если перейти в <b>{escape(target)}</b>, расписание станет расписанием новой "
+            "группы, личные события останутся. Отметки заданий и прогресс по предметам "
+            f"в {escape(current)} пропадут.</p>"
         )
         markup = InlineKeyboardMarkup(
             inline_keyboard=[
@@ -85,40 +88,40 @@ async def _join(
         return text, markup, True
     except NotFoundError as e:
         if "/start" in e.detail:
-            return "Сначала войдите в Nexora: /start", None, True
+            return "<p>Сначала войдите в Nexora: /start</p>", None, True
         return (
-            f"{ic('warn')} Группы <b>{escape(group_code)}</b> нет в расписании Политеха.\n\n"
-            "Проверьте номер на rasp.dmami.ru и напишите ещё раз. Передумали — /cancel",
+            f"<p>{ic('warn')} Группы <b>{escape(group_code)}</b> нет в расписании Политеха.</p>"
+            "<p>Проверьте номер на rasp.dmami.ru и напишите ещё раз. Передумали — /cancel</p>",
             None,
             False,
         )
     except ExternalServiceError:
         return (
-            "Расписание Политеха сейчас не отвечает, не можем проверить номер. "
-            "Попробуйте через пару минут.",
+            "<p>Расписание Политеха сейчас не отвечает, не можем проверить номер. "
+            "Попробуйте через пару минут.</p>",
             None,
             False,
         )
 
-    moved = "\n\nВаши личные события переехали вместе с вами." if switch else ""
+    moved = "<p>Ваши личные события переехали вместе с вами.</p>" if switch else ""
     if student.role == "starosta" and student.verified:
         text = (
-            f"{ic('headman')} Группа <b>{escape(code)}</b> создана, вы — староста.\n\n"
-            "Что дальше:\n"
-            "1. Позовите одногруппников: пусть напишут боту номер группы.\n"
-            "2. Их заявки придут вам — подтвердите на сайте в Настройках → Группа "
-            "(видно, кто это в Telegram).\n"
-            "3. Расписание уже подтянулось: /schedule"
-            f"{moved}\n\nПодробнее — /guide"
+            f"<h3>{ic('headman')} Группа {escape(code)} создана</h3>"
+            "<p>Вы — староста. Что дальше:</p><ol>"
+            "<li>Позовите одногруппников: пусть напишут боту номер группы.</li>"
+            "<li>Их заявки придут вам — подтвердите на сайте в Настройках → Группа "
+            "(видно, кто это в Telegram).</li>"
+            "<li>Расписание уже подтянулось: /schedule</li></ol>"
+            f"{moved}<footer>Подробнее — /guide</footer>"
         )
     elif student.verified:
-        text = f"Вы уже в группе <b>{escape(code)}</b>. Расписание — /schedule"
+        text = f"<p>Вы уже в группе <b>{escape(code)}</b>. Расписание — /schedule</p>"
     else:
         text = (
-            f"{ic('done')} Заявка в группу <b>{escape(code)}</b> отправлена старосте.\n\n"
-            "Расписание уже доступно: /schedule. Остальное откроется, когда староста "
-            f"подтвердит заявку.{moved}\n\n"
-            "Как всё устроено — /guide"
+            f"<h3>{ic('done')} Заявка отправлена</h3>"
+            f"<p>Староста группы <b>{escape(code)}</b> получил вашу заявку.</p>"
+            "<p>Расписание уже доступно: /schedule. Остальное откроется, когда староста "
+            f"подтвердит заявку.</p>{moved}<footer>Как всё устроено — /guide</footer>"
         )
     setup = InlineKeyboardMarkup(inline_keyboard=[[wizard_button()]])
     return text, setup, True
@@ -152,7 +155,7 @@ async def process_group_input(message: Message, state: FSMContext) -> None:
         return
     if done:
         await state.clear()
-    await message.answer(text, reply_markup=markup)
+    await rich.answer(message, text, markup)
 
 
 @router.callback_query(F.data.startswith("group:switch:"))
@@ -166,8 +169,7 @@ async def callback_switch_group(callback: CallbackQuery) -> None:
         await callback.answer("Не получилось. Попробуйте ещё раз.", show_alert=True)
         return
     await callback.answer()
-    if isinstance(callback.message, Message):
-        await callback.message.edit_text(text, reply_markup=markup)
+    await rich.show(callback, text, markup)
 
 
 @router.callback_query(F.data == "settings:webapp")
