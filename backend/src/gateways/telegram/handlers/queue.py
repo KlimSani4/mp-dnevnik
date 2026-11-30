@@ -214,7 +214,7 @@ def render_card(q: QueueDetail) -> str:
 
     me = q.me
     if me and me.status == "current":
-        parts.append(f"<p>{ic('class')} <b>Ваша очередь сдавать!</b></p>")
+        parts.append(f"<p>{ic('class')} <b>Ваша очередь сдавать</b></p>")
     elif me and me.status == "waiting":
         ahead = me.position - 1 + (1 if any(e.status == "current" for e in q.entries) else 0)
         parts.append(f"<p>Вы {me.position}-й в очереди, впереди {ahead}.</p>")

@@ -96,3 +96,22 @@ def test_rich_from_text_keeps_lines_and_lists() -> None:
     assert from_text("<h3>Уже rich</h3>") == "<h3>Уже rich</h3>"
     # запасной путь: таблица становится строками через точку
     assert plain("<table><tr><td>a</td><td>b</td></tr></table>") == "a · b"
+
+
+def test_rich_fallback_moves_buttons_to_keyboard() -> None:
+    from src.gateways.telegram.rich import plain, plain_markup
+    from src.gateways.telegram.ui import button
+
+    screen = (
+        "<p>Лаба 3</p>"
+        '<tg-button-row><tg-button type="callback_data" data="done:1" style="success">Сдал'
+        '</tg-button><tg-button type="disabled">Позже</tg-button></tg-button-row>'
+        '<p><tg-button type="url" url="https://x.test">Сайт</tg-button></p>'
+    )
+    base = InlineKeyboardMarkup(inline_keyboard=[[button("Выкл", callback_data="mute")]])
+    kb = plain_markup(screen, base)
+    assert kb is not None
+    rows = [[(b.text, b.callback_data or b.url) for b in r] for r in kb.inline_keyboard]
+    assert rows == [[("Сдал", "done:1")], [("Сайт", "https://x.test")], [("Выкл", "mute")]]
+    assert "Сдал" not in plain(screen) and "Лаба 3" in plain(screen)
+    assert plain_markup("<p>нет кнопок</p>", base) is base

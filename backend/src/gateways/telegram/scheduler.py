@@ -361,6 +361,8 @@ async def _send_daily_digest(slot: str) -> None:
                         and (not a.is_personal or a.author_id == student.user_id)
                         and (student.id, a.id) not in done
                     ]
+                    if not lessons and not deadlines:
+                        continue  # пустую сводку не шлём: «пар нет» без дел — шум
                     if await _is_duplicate(
                         str(student.user_id), "daily_digest", dedup_id, _DAILY_DEDUP_TTL
                     ):

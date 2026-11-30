@@ -10,6 +10,7 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
+from src.core.services.class_reminder import looks_online
 from src.core.services.daily_digest import deadline_when, plural
 from src.gateways.telegram import rich
 from src.gateways.telegram.ui import button
@@ -29,6 +30,9 @@ WEEKDAY_NAMES = {
     6: "Суббота",
     7: "Воскресенье",
 }
+
+
+WEEKDAY_SHORT = {1: "Пн", 2: "Вт", 3: "Ср", 4: "Чт", 5: "Пт", 6: "Сб", 7: "Вс"}
 
 
 def today_moscow() -> date:
@@ -94,7 +98,12 @@ def format_day_full(target_date: date, entries: list[dict[str, Any]], group_code
         kind = (e.get("lesson_type") or "").lower()
         link = extract_link(e.get("raw_data"))
         room = e.get("room") or e.get("location") or ""
-        where = f'<a href="{escape(link, quote=True)}">онлайн</a>' if link else escape(room) or "—"
+        if link:
+            where = f'<a href="{escape(link, quote=True)}">онлайн</a>'
+        elif room and looks_online(room):
+            where = "онлайн"  # «Webinar» из расписания Политеха
+        else:
+            where = escape(room) or "—"
         what = f"<b>{escape(name)}</b>" + (f" · <i>{escape(kind)}</i>" if kind else "")
         rows.append(
             f"<tr><td>{_hm(e.get('start_time'))}–{_hm(e.get('end_time'))}</td>"
@@ -120,12 +129,8 @@ def schedule_keyboard(target_date: date) -> InlineKeyboardMarkup:
     prev_date = target_date - timedelta(days=1)
     next_date = target_date + timedelta(days=1)
 
-    prev_label = (
-        WEEKDAY_NAMES.get(prev_date.isoweekday(), "")[:2] + f" {prev_date.strftime('%d.%m')}"
-    )
-    next_label = (
-        WEEKDAY_NAMES.get(next_date.isoweekday(), "")[:2] + f" {next_date.strftime('%d.%m')}"
-    )
+    prev_label = WEEKDAY_SHORT[prev_date.isoweekday()] + f" {prev_date.strftime('%d.%m')}"
+    next_label = WEEKDAY_SHORT[next_date.isoweekday()] + f" {next_date.strftime('%d.%m')}"
 
     row1 = [
         button(prev_label, "back", callback_data=f"sched:{prev_date.isoformat()}"),

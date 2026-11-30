@@ -169,7 +169,7 @@ def format_reminder(lesson: Lesson, minutes: int) -> str:
 
     if lesson.online:
         lines.append(f"{ic('online')} Онлайн" + ("" if lesson.link else " — ссылки пока нет"))
-    if lesson.room and not (lesson.online and _looks_online(lesson.room)):
+    if lesson.room and not (lesson.online and looks_online(lesson.room)):
         lines.append(f"{ic('room')} {escape(lesson.room)}")
     if lesson.link:
         lines.append(f'{ic("link")} <a href="{escape(lesson.link, quote=True)}">Подключиться</a>')
@@ -179,7 +179,7 @@ def format_reminder(lesson: Lesson, minutes: int) -> str:
     return "\n".join(lines)
 
 
-def _looks_online(room: str) -> bool:
+def looks_online(room: str) -> bool:
     """В поле аудитории у онлайн-пар обычно «Webinar» / «Онлайн» — дублировать не нужно."""
     low = room.lower()
     return any(word in low for word in ("webinar", "вебинар", "онлайн", "online", "zoom"))

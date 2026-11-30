@@ -65,6 +65,16 @@ def unique_lessons(lessons: Iterable[DigestLesson]) -> list[DigestLesson]:
     return out
 
 
+def _place(place: str | None) -> str:
+    if not place:
+        return ""
+    low = place.lower()
+    # «Webinar» из расписания Политеха — для человека это просто «онлайн»
+    if any(w in low for w in ("webinar", "вебинар", "онлайн", "online", "zoom")):
+        return "онлайн"
+    return escape(place)
+
+
 def deadline_when(deadline: datetime, today: date) -> str:
     local = (deadline if deadline.tzinfo else deadline.replace(tzinfo=UTC)).astimezone(MOSCOW_TZ)
     days = (local.date() - today).days
@@ -131,7 +141,7 @@ def _format_day(
                 what += f" · <i>{escape(lesson.lesson_type.lower())}</i>"
             rows.append(
                 f"<tr><td>{lesson.start.strftime('%H:%M')}</td><td>{what}</td>"
-                f"<td>{escape(lesson.place or '')}</td></tr>"
+                f"<td>{_place(lesson.place)}</td></tr>"
             )
         parts.append(f"<table compact striped>{''.join(rows)}</table>")
     else:
