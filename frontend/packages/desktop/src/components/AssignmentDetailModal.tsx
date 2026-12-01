@@ -117,6 +117,7 @@ function AssignmentDetailModal({
   const cancelEdit = useCallback(() => {
     setEditMode(false)
   }, [])
+  const ignoreClose = useCallback(() => {}, [])
 
   const handleSave = useCallback(() => {
     if (!task) return
@@ -206,7 +207,12 @@ function AssignmentDetailModal({
   }
 
   return (
-    <Modal open={!!task} onClose={handleClose} hideCloseButton scrollOnOverflow className="!max-w-2xl !overflow-visible !rounded-2xl !border-[#d4d4d4] !bg-[#eeeeee] dark:!border-surface-700 dark:!bg-surface-900">
+    <Modal
+      open={!!task}
+      // В режиме правки Esc и клик мимо окна не закрывают его: правки не теряются,
+      // выйти — «Отмена» или «Сохранить»
+      onClose={editMode ? ignoreClose : handleClose}
+      hideCloseButton scrollOnOverflow className="!max-w-2xl !overflow-visible !rounded-2xl !border-[#d4d4d4] !bg-[#eeeeee] dark:!border-surface-700 dark:!bg-surface-900">
       <div className="-mx-6 -my-4 relative">
         {/* ─── Custom Header ─── */}
       <div className="mx-2 mt-2 flex items-start justify-between rounded-2xl bg-white px-4 pt-5 pb-4 dark:bg-surface-800">
