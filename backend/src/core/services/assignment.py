@@ -22,9 +22,10 @@ from src.core.schemas.assignment import (
     BulkTaskUpdate,
     TaskStatusResponse,
     TaskWithAssignment,
+    auto_title,
 )
 from src.core.schemas.dashboard import TaskProgress
-from src.shared.exceptions import AuthorizationError, NotFoundError
+from src.shared.exceptions import AuthorizationError, NotFoundError, ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -168,6 +169,24 @@ class AssignmentService:
                 raise AuthorizationError("Cannot update this assignment")
 
         update_data = data.model_dump(exclude_unset=True)
+        if "title" in update_data and not (update_data["title"] or "").strip():
+            kind = update_data.get("kind", assignment.kind)
+            if not kind:
+                raise ValidationError("Title is required for an assignment without a work type")
+            number = update_data.get("number", assignment.number)
+            update_data["title"] = auto_title(kind, number)
+        elif (
+            "title" not in update_data
+            and ({"kind", "number"} & update_data.keys())
+            and assignment.kind
+            and assignment.title == auto_title(assignment.kind, assignment.number)
+        ):
+            # Название было автоматическим — следует за типом и номером
+            kind = update_data.get("kind", assignment.kind)
+            if kind:
+                update_data["title"] = auto_title(
+                    kind, update_data.get("number", assignment.number)
+                )
         if "deadline" in update_data:
             update_data["semester"] = await self._semester_for(
                 assignment.group_id, update_data["deadline"]

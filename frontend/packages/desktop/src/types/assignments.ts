@@ -15,6 +15,25 @@ export interface Subject {
 /** Типы работ для формы: null — обычное задание */
 export const WORK_KINDS: WorkKind[] = ['lab', 'practice', 'homework', 'test', 'coursework', 'other']
 
+/** Название работы без своего названия — как на бэкенде (schemas/assignment.py) */
+const AUTO_TITLES: Record<WorkKind, string> = {
+  lab: 'Лабораторная работа',
+  practice: 'Практическая работа',
+  homework: 'Домашняя работа',
+  test: 'Контрольная работа',
+  coursework: 'Курсовая работа',
+  other: 'Работа',
+}
+
+export function autoTitle(kind: WorkKind, number?: number | null): string {
+  return number != null ? `${AUTO_TITLES[kind]} №${number}` : AUTO_TITLES[kind]
+}
+
+/** Название сгенерировано по типу и номеру — метку «ЛР 6» рядом не дублируем */
+export function isAutoTitle(a: { kind?: WorkKind | null; number?: number | null; title: string }): boolean {
+  return !!a.kind && a.title === autoTitle(a.kind, a.number)
+}
+
 /** «ЛР 3», «КР 1»… — короткая метка работы, для обычного задания пусто */
 export function workLabel(kind?: WorkKind | null, number?: number | null): string {
   if (!kind) return ''

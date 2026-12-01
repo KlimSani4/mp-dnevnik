@@ -14,6 +14,8 @@ import {
   PRIORITY_BADGE_VARIANT,
   WORK_KINDS,
   workLabel,
+  isAutoTitle,
+  autoTitle,
 } from '../types/assignments'
 import { useAuthorName } from '../hooks/useAuthorName'
 import { dateLocale, translate, useT, type MessageKey } from '../i18n'
@@ -100,7 +102,8 @@ function AssignmentDetailModal({
   const enterEditMode = useCallback(() => {
     if (!task) return
     const a = task.assignment
-    setEditTitle(a.title)
+    // Автоназвание («Лабораторная работа №6») — пустое поле: сменится вместе с номером
+    setEditTitle(isAutoTitle(a) ? '' : a.title)
     setEditDescription(a.description ?? '')
     setEditDeadline(isoToDateInput(a.deadline))
     setEditPriority(a.priority)
@@ -117,10 +120,12 @@ function AssignmentDetailModal({
 
   const handleSave = useCallback(() => {
     if (!task) return
+    if (!editTitle.trim() && !editKind) return // обычному заданию название обязательно
     updateAssignment.mutate(
       {
         id: task.assignment.id,
         data: {
+          // Пусто у работы — бэкенд поставит «Лабораторная работа №6»
           title: editTitle.trim(),
           description: editDescription.trim() || undefined,
           // Пустой дедлайн — снять его (лаба из плана без срока)
@@ -223,7 +228,7 @@ function AssignmentDetailModal({
             <>
               {/* Title */}
               <h2 className="text-lg font-semibold text-surface-900 dark:text-surface-50 leading-tight mb-3">
-                {assignment.kind && (
+                {assignment.kind && !isAutoTitle(assignment) && (
                   <span className="mr-2 align-middle rounded-md bg-primary-50 px-1.5 py-0.5 text-sm font-semibold text-primary-700 dark:bg-primary-500/15 dark:text-primary-300">
                     {workLabel(assignment.kind, assignment.number)}
                   </span>
@@ -277,7 +282,7 @@ function AssignmentDetailModal({
               label={t('assign.title')}
               value={editTitle}
               onChange={(e) => setEditTitle(e.target.value)}
-              placeholder={t('assign.titleShortPlaceholder')}
+              placeholder={editKind ? autoTitle(editKind, editNumber.trim() !== '' ? Number(editNumber) : null) : t('assign.titleShortPlaceholder')}
             />
             <div className="flex flex-col gap-1">
               <label
@@ -499,6 +504,7 @@ function AssignmentDetailModal({
               <Button
                 variant="primary"
                 size="sm"
+                disabled={!editTitle.trim() && !editKind}
                 onClick={handleSave}
               >
                 {updateAssignment.isPending ? t('common.saving') : t('common.save')}
