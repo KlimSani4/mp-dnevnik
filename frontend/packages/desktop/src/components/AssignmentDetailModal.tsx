@@ -14,6 +14,8 @@ import {
   PRIORITY_BADGE_VARIANT,
   WORK_KINDS,
   workLabel,
+  isAutoTitle,
+  autoTitle,
 } from '../types/assignments'
 import { useAuthorName } from '../hooks/useAuthorName'
 import { dateLocale, translate, useT, type MessageKey } from '../i18n'
@@ -100,7 +102,8 @@ function AssignmentDetailModal({
   const enterEditMode = useCallback(() => {
     if (!task) return
     const a = task.assignment
-    setEditTitle(a.title)
+    // Автоназвание («Лабораторная работа №6») — пустое поле: сменится вместе с номером
+    setEditTitle(isAutoTitle(a) ? '' : a.title)
     setEditDescription(a.description ?? '')
     setEditDeadline(isoToDateInput(a.deadline))
     setEditPriority(a.priority)
@@ -114,13 +117,16 @@ function AssignmentDetailModal({
   const cancelEdit = useCallback(() => {
     setEditMode(false)
   }, [])
+  const ignoreClose = useCallback(() => {}, [])
 
   const handleSave = useCallback(() => {
     if (!task) return
+    if (!editTitle.trim() && !editKind) return // обычному заданию название обязательно
     updateAssignment.mutate(
       {
         id: task.assignment.id,
         data: {
+          // Пусто у работы — бэкенд поставит «Лабораторная работа №6»
           title: editTitle.trim(),
           description: editDescription.trim() || undefined,
           // Пустой дедлайн — снять его (лаба из плана без срока)
@@ -201,7 +207,12 @@ function AssignmentDetailModal({
   }
 
   return (
-    <Modal open={!!task} onClose={handleClose} hideCloseButton scrollOnOverflow className="!max-w-2xl !overflow-visible !rounded-2xl !border-[#d4d4d4] !bg-[#eeeeee] dark:!border-surface-700 dark:!bg-surface-900">
+    <Modal
+      open={!!task}
+      // В режиме правки Esc и клик мимо окна не закрывают его: правки не теряются,
+      // выйти — «Отмена» или «Сохранить»
+      onClose={editMode ? ignoreClose : handleClose}
+      hideCloseButton scrollOnOverflow className="!max-w-2xl !overflow-visible !rounded-2xl !border-[#d4d4d4] !bg-[#eeeeee] dark:!border-surface-700 dark:!bg-surface-900">
       <div className="-mx-6 -my-4 relative">
         {/* ─── Custom Header ─── */}
       <div className="mx-2 mt-2 flex items-start justify-between rounded-2xl bg-white px-4 pt-5 pb-4 dark:bg-surface-800">
@@ -223,7 +234,7 @@ function AssignmentDetailModal({
             <>
               {/* Title */}
               <h2 className="text-lg font-semibold text-surface-900 dark:text-surface-50 leading-tight mb-3">
-                {assignment.kind && (
+                {assignment.kind && !isAutoTitle(assignment) && (
                   <span className="mr-2 align-middle rounded-md bg-primary-50 px-1.5 py-0.5 text-sm font-semibold text-primary-700 dark:bg-primary-500/15 dark:text-primary-300">
                     {workLabel(assignment.kind, assignment.number)}
                   </span>
@@ -277,7 +288,7 @@ function AssignmentDetailModal({
               label={t('assign.title')}
               value={editTitle}
               onChange={(e) => setEditTitle(e.target.value)}
-              placeholder={t('assign.titleShortPlaceholder')}
+              placeholder={editKind ? autoTitle(editKind, editNumber.trim() !== '' ? Number(editNumber) : null) : t('assign.titleShortPlaceholder')}
             />
             <div className="flex flex-col gap-1">
               <label
@@ -499,6 +510,7 @@ function AssignmentDetailModal({
               <Button
                 variant="primary"
                 size="sm"
+                disabled={!editTitle.trim() && !editKind}
                 onClick={handleSave}
               >
                 {updateAssignment.isPending ? t('common.saving') : t('common.save')}

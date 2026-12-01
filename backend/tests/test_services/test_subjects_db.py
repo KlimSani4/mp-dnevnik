@@ -533,6 +533,41 @@ async def test_grades_url_lectures_and_schedule_periods(ctx: Ctx) -> None:
     assert all("date_from" in slot and "date_to" in slot for slot in d["schedule"])
 
 
+async def test_work_without_title_gets_kind_and_number(ctx: Ctx) -> None:
+    """Лабу можно создать без названия: «Лабораторная работа №6» (#165)."""
+    c, ids, maker = ctx
+    gid = str(await _gid(maker))
+    base = {"group_id": gid, "subject_id": str(ids["nets"])}
+    r = await c.post(
+        "/assignments", json=base | {"kind": "lab", "number": 6}, headers=_auth(ids["head"])
+    )
+    assert r.status_code == 201, r.text
+    lab = r.json()
+    assert lab["title"] == "Лабораторная работа №6"
+    r = await c.post(
+        "/assignments", json=base | {"kind": "homework", "title": "  "}, headers=_auth(ids["head"])
+    )
+    assert r.json()["title"] == "Домашняя работа"
+    # Обычному заданию название обязательно
+    r = await c.post("/assignments", json=base | {"title": ""}, headers=_auth(ids["head"]))
+    assert r.status_code == 422
+
+    # Автоназвание следует за номером; своё название — нет
+    r = await c.patch(f"/assignments/{lab['id']}", json={"number": 7}, headers=_auth(ids["head"]))
+    assert r.json()["title"] == "Лабораторная работа №7"
+    r = await c.patch(
+        f"/assignments/{lab['id']}", json={"title": "Сокеты"}, headers=_auth(ids["head"])
+    )
+    r = await c.patch(f"/assignments/{lab['id']}", json={"number": 8}, headers=_auth(ids["head"]))
+    assert r.json()["title"] == "Сокеты"
+    r = await c.patch(f"/assignments/{lab['id']}", json={"title": ""}, headers=_auth(ids["head"]))
+    assert r.json()["title"] == "Лабораторная работа №8"
+    r = await c.patch(
+        f"/assignments/{lab['id']}", json={"title": "", "kind": None}, headers=_auth(ids["head"])
+    )
+    assert r.status_code == 422
+
+
 def test_schema_outdated_detection() -> None:
     """Неприменённая миграция узнаётся по ошибке Postgres (#165)."""
     from src.api.app import is_schema_outdated

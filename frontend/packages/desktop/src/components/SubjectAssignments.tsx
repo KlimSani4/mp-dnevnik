@@ -30,6 +30,7 @@ import {
   PRIORITY_LABELS,
   WORK_KINDS,
   workLabel,
+  isAutoTitle,
 } from '../types/assignments'
 
 const STATE_LABEL: Record<string, MessageKey> = {
@@ -165,7 +166,7 @@ export function SubjectAssignments({ subjectId, canWrite }: { subjectId: string;
                 <button type="button" onClick={() => setOpenId(a.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
                   <span className="min-w-0 flex-1">
                     <span className={clsx('block truncate text-sm font-medium', done ? 'text-surface-400 line-through' : 'text-surface-900 dark:text-surface-50')}>
-                      {a.kind && (
+                      {a.kind && !isAutoTitle(a) && (
                         <span className={clsx('mr-1.5 rounded px-1 py-px text-xs font-semibold', done ? 'bg-surface-100 text-surface-400 dark:bg-surface-700' : 'bg-primary-50 text-primary-700 dark:bg-primary-500/15 dark:text-primary-300')}>
                           {workLabel(a.kind, a.number)}
                         </span>

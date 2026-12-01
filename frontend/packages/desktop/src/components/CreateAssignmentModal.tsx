@@ -9,7 +9,7 @@ import type { AssignmentCreateRequest } from '@nexora/shared'
 import { Button, DatePicker, Dropdown, Icon, Input, Modal } from './ui'
 import { PriorityDropdown } from './PriorityDropdown'
 import { useT, type MessageKey } from '../i18n'
-import { WORK_KINDS, type Priority, type WorkKind } from '../types/assignments'
+import { WORK_KINDS, autoTitle, type Priority, type WorkKind } from '../types/assignments'
 
 export interface CreateAssignmentData {
   subjectId: string
@@ -114,10 +114,11 @@ export function CreateAssignmentModal({ open, onClose, subjects, groupCode, onSu
   const validate = useCallback((): boolean => {
     const newErrors: Record<string, string> = {}
     if (!subjectId) newErrors.subjectId = t('assign.chooseSubject')
-    if (!title.trim()) newErrors.title = t('assign.enterTitle')
+    // У работы название можно не писать: станет «Лабораторная работа №6»
+    if (!title.trim() && !kind) newErrors.title = t('assign.enterTitle')
     setErrors(newErrors)
     return Object.keys(newErrors).length === 0
-  }, [subjectId, title])
+  }, [subjectId, title, kind])
 
   const handleSubmit = useCallback(
     (e: React.FormEvent) => {
@@ -278,7 +279,7 @@ export function CreateAssignmentModal({ open, onClose, subjects, groupCode, onSu
               label={t('assign.title')}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder={t('assign.titlePlaceholder')}
+              placeholder={kind ? autoTitle(kind, number.trim() !== '' ? Number(number) : null) : t('assign.titlePlaceholder')}
               error={errors.title}
             />
             </section>

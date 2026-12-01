@@ -33,8 +33,16 @@ function Modal({ open, onClose, title, children, className, hideCloseButton = fa
     };
   }, [open, handleKeyDown]);
 
+  // Закрываем только если и нажали, и отпустили на подложке. Иначе выделение
+  // текста в поле, отпущенное за краем окна, давало click по подложке —
+  // и окно «вылетало» посреди редактирования.
+  const pressedOnOverlay = useRef(false);
+  const handleOverlayMouseDown = (e: MouseEvent) => {
+    pressedOnOverlay.current = e.target === e.currentTarget;
+  };
   const handleOverlayClick = (e: MouseEvent) => {
-    if (e.target === e.currentTarget) onClose();
+    if (e.target === e.currentTarget && pressedOnOverlay.current) onClose();
+    pressedOnOverlay.current = false;
   };
 
   if (!open) return null;
@@ -86,6 +94,7 @@ function Modal({ open, onClose, title, children, className, hideCloseButton = fa
   return createPortal(
     <div
       ref={overlayRef}
+      onMouseDown={handleOverlayMouseDown}
       onClick={handleOverlayClick}
       className={clsx(
         'fixed inset-0 z-50 p-4',
@@ -99,6 +108,7 @@ function Modal({ open, onClose, title, children, className, hideCloseButton = fa
     >
       {scrollOnOverflow ? (
         <div
+          onMouseDown={handleOverlayMouseDown}
           onClick={handleOverlayClick}
           className="flex min-h-[calc(100dvh-2rem)] items-center justify-center"
         >

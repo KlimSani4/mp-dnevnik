@@ -46,6 +46,7 @@ import {
   daysLeft,
   getDayWord,
   workLabel,
+  isAutoTitle,
 } from '../types/assignments'
 
 /* ─── Board Card ─── */
@@ -128,7 +129,7 @@ function BoardCard({ task, userVote, onVote, onClick, isDragOverlay }: BoardCard
               ? 'text-danger-800 dark:text-danger-300'
               : 'text-surface-900 dark:text-surface-50',
         )}>
-          {assignment.kind && (
+          {assignment.kind && !isAutoTitle(assignment) && (
             <span className="mr-1 rounded bg-primary-50 px-1 py-px text-[11px] font-semibold text-primary-700 dark:bg-primary-500/15 dark:text-primary-300">
               {workLabel(assignment.kind, assignment.number)}
             </span>
