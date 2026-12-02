@@ -47,6 +47,32 @@ export function useOpenQueue() {
   })
 }
 
+/** Ведущий: удалить очередь или все закрытые и прошедшие */
+export function useDeleteQueue() {
+  const api = useApi()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.queues.remove(id),
+    // Ждём свежий список: иначе страница успеет открыть уже удалённую очередь
+    onSuccess: async (_r, id) => {
+      qc.removeQueries({ queryKey: ['queues', 'detail', id] })
+      await qc.invalidateQueries({ queryKey: ['queues', 'list'] })
+    },
+  })
+}
+
+export function useDeleteStaleQueues() {
+  const api = useApi()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (groupCode: string) => api.queues.removeStale(groupCode),
+    onSuccess: async () => {
+      qc.removeQueries({ queryKey: ['queues', 'detail'] })
+      await qc.invalidateQueries({ queryKey: ['queues', 'list'] })
+    },
+  })
+}
+
 export type QueueAction =
   | { type: 'join'; labs: number[] }
   | { type: 'labs'; labs: number[] }

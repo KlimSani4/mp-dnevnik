@@ -460,8 +460,116 @@ async def test_bot_full_flow(bot: World) -> None:
     cb = await press(anna, f"q:d:{qid}:1")
     assert cb.alert == "Очередь уже закрыта."
 
+    # Ведущий удаляет закрытую очередь из бота: спросить → да
+    cb = await press(anna, f"q:v:{qid}")
+    assert "🗑 Удалить очередь" not in cb.buttons
+    cb = await press(head, f"q:v:{qid}")
+    cb = await press(head, cb.buttons["🗑 Удалить очередь"])
+    assert "Удалить очередь «Сети ЭВМ»?" in cb.text
+    cb = await press(head, cb.buttons["🗑 Да, удалить"])
+    assert "Сети ЭВМ" not in "".join(cb.buttons)
+    cb = await press(anna, f"q:rmy:{qid}")
+    assert cb.alert  # не ведущий / очереди уже нет
+
 
 @pytest.mark.usefixtures("bot")
 async def test_bot_without_account() -> None:
     cb = await press(999, "q:l")
     assert cb.alert and "/start" in cb.alert
+
+
+# ─── Уведомления и удаление ───
+
+
+def _to(w: World, name: str) -> list[str]:
+    uid = w.users[name].id
+    return [text for u, text, _ in w.sent if u == uid]
+
+
+async def test_open_and_start_notify_group(world: World) -> None:
+    """Открытие и старт — всей группе (кроме ведущего и неподтверждённых), с учётом настройки."""
+    from src.core.models.notification import NotificationPreference, NotificationType
+
+    w = world
+    async with w.maker() as s:
+        s.add(
+            NotificationPreference(
+                user_id=w.users["gleb"].id, type=NotificationType.QUEUE, enabled=False
+            )
+        )
+        await s.commit()
+
+    qid = await _open(w)
+    told = {u for u, text, _ in w.sent if "Открыта запись" in text}
+    assert told == {w.users[n].id for n in ("anna", "boris", "vera")}
+    assert all("q:p:" in b[0][1] for u, t, b in w.sent if "Открыта запись" in t)
+
+    for n in ("anna", "boris", "vera"):
+        await w.run("join", qid, [1], w.users[n])
+    w.sent.clear()
+    await w.run("start", qid, w.users["head"])
+    assert any("Ваша очередь" in t for t in _to(w, "anna"))
+    assert any("следующий" in t for t in _to(w, "boris"))
+    assert any("Вы 2-й" in t for t in _to(w, "vera"))
+    assert _to(w, "gleb") == []  # отключил «Очереди»
+    assert _to(w, "head") == []
+
+
+async def test_turn_notifications_follow_the_line(world: World) -> None:
+    w = world
+    qid = await _open(w)
+    for n in ("anna", "boris", "vera"):
+        await w.run("join", qid, [1], w.users[n])
+    q = await w.run("start", qid, w.users["head"])
+    w.sent.clear()
+
+    q = await w.run("mark", qid, q.entries[0].id, "passed", w.users["head"])
+    assert any("Ваша очередь" in t for t in _to(w, "boris"))
+    assert any("следующий" in t for t in _to(w, "vera"))
+    assert _to(w, "anna") == []
+
+    # Следующий вышел — новый следующий узнаёт сразу
+    await w.run("join", qid, [2], w.users["gleb"])
+    w.sent.clear()
+    await w.run("leave", qid, w.users["vera"])
+    assert any("следующий" in t for t in _to(w, "gleb"))
+
+
+async def test_delete_queue(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    import src.core.services.queue as qs
+
+    w = world
+    monkeypatch.setattr(qs, "moscow_today", lambda: DAY)
+    qid = await _open(w)
+    await w.run("join", qid, [1], w.users["anna"])
+    w.sent.clear()
+
+    async with w.maker() as s:
+        with pytest.raises(AuthorizationError):
+            await w.svc(s).delete(qid, w.users["anna"])
+        await w.svc(s).delete(qid, w.users["head"])
+    assert any("удалена" in t for t in _to(w, "anna"))
+    async with w.maker() as s:
+        assert await s.get(qs.LabQueue, qid) is None
+
+
+async def test_delete_stale(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    import src.core.services.queue as qs
+
+    w = world
+    monkeypatch.setattr(qs, "moscow_today", lambda: DAY)
+    old = await _open(w)  # сегодня, открыта — останется
+    await w.run("close", old, w.users["head"])  # закрыта — уйдёт
+    fresh = await _open(w)
+    async with w.maker() as s:
+        with pytest.raises(AuthorizationError):
+            await w.svc(s).delete_stale("241-327", w.users["anna"])
+        assert await w.svc(s).delete_stale("241-327", w.users["head"]) == 1
+    async with w.maker() as s:
+        assert await s.get(qs.LabQueue, old) is None
+        assert await s.get(qs.LabQueue, fresh) is not None
+
+    # На следующий день незакрытая вчерашняя — тоже прошедшая
+    monkeypatch.setattr(qs, "moscow_today", lambda: DAY.replace(day=DAY.day + 1))
+    async with w.maker() as s:
+        assert await w.svc(s).delete_stale("241-327", w.users["head"]) == 1

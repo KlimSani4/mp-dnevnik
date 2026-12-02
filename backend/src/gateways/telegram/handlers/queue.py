@@ -15,6 +15,8 @@ callback_data (лимит Telegram — 64 байта, поэтому id в hex �
   q:nm:<schedule_entry>:<mode> — ведущий: открыть очередь
   q:st:<queue> / q:cl:<queue> — ведущий: начать сдачу / закрыть
   q:m:<p|f|a>:<entry>    — ведущий: сдал / не сдал / нет на месте
+  q:rm:<queue> / q:rmy:<queue> — ведущий: удалить очередь (спросить / да)
+  q:cln                  — ведущий: убрать закрытые и прошедшие очереди
   qs:a:<swap> / qs:d:<swap> — ответ на просьбу поменяться
 """
 
@@ -222,6 +224,8 @@ def card_keyboard(q: QueueDetail) -> InlineKeyboardMarkup:
             rows.append([("▶️ Начать сдачу", f"q:st:{qid}"), ("🔒 Закрыть", f"q:cl:{qid}")])
         else:
             rows.append([("🔒 Закрыть очередь", f"q:cl:{qid}")])
+    if q.is_host:
+        rows.append([("🗑 Удалить очередь", f"q:rm:{qid}")])
 
     rows.append([("🔄 Обновить", f"q:v:{qid}"), ("📋 Все очереди", "q:l")])
     return _kb(rows)
@@ -296,6 +300,8 @@ async def _list(
         rows.append([(label, f"q:v:{q.id.hex}")])
     if is_host:
         rows.append([("➕ Открыть очередь", "q:n")])
+        if any(q.status == "closed" or q.lesson_date < _today().date() for q in queues):
+            rows.append([("🧹 Убрать прошедшие", "q:cln")])
     rows.append([("🔄 Обновить", "q:l")])
     return "\n".join(lines), _kb(rows)
 
@@ -415,6 +421,57 @@ _simple("q:e:", "to_end", "Вы в конце очереди")
 _simple("q:x:", "leave", "Вы вышли из очереди")
 _simple("q:st:", "start", "Сдача началась")
 _simple("q:cl:", "close", "Очередь закрыта")
+
+
+@router.callback_query(F.data.startswith("q:rm:"))
+async def cb_remove_ask(callback: CallbackQuery) -> None:
+    qid = _hex((callback.data or "").split(":")[2])
+    if not qid:
+        return
+
+    async def act(
+        svc: LabQueueService, user: User, _g: Group | None
+    ) -> tuple[str, InlineKeyboardMarkup]:
+        q = await svc.detail(qid, user)
+        await svc.require_host_for(qid, user)
+        tail = (
+            f"\nВ ней {q.waiting} чел. — им придёт сообщение."
+            if q.waiting and q.status != "closed"
+            else ""
+        )
+        return (
+            f"🗑 Удалить очередь «{escape(q.title)}»?{tail}",
+            _kb([[("🗑 Да, удалить", f"q:rmy:{qid.hex}"), ("← Назад", f"q:v:{qid.hex}")]]),
+        )
+
+    await _run(callback, act)
+
+
+@router.callback_query(F.data.startswith("q:rmy:"))
+async def cb_remove(callback: CallbackQuery) -> None:
+    qid = _hex((callback.data or "").split(":")[2])
+    if not qid:
+        return
+
+    async def act(
+        svc: LabQueueService, user: User, group: Group | None
+    ) -> tuple[str, InlineKeyboardMarkup]:
+        await svc.delete(qid, user)
+        return await _list(svc, user, group)
+
+    await _run(callback, act, "Очередь удалена")
+
+
+@router.callback_query(F.data == "q:cln")
+async def cb_cleanup(callback: CallbackQuery) -> None:
+    async def act(
+        svc: LabQueueService, user: User, group: Group | None
+    ) -> tuple[str, InlineKeyboardMarkup]:
+        if group is not None:
+            await svc.delete_stale(group.code, user)
+        return await _list(svc, user, group)
+
+    await _run(callback, act, "Готово")
 
 
 @router.callback_query(F.data.startswith("q:w:"))
