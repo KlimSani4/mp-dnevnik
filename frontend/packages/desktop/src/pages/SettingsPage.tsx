@@ -31,6 +31,7 @@ const NOTIFICATION_META: NotificationSettingMeta[] = [
   { type: 'deadline', label: 'settings.notif.deadline', description: 'settings.notif.deadlineHint' },
   { type: 'vote', label: 'settings.notif.vote', description: 'settings.notif.voteHint' },
   { type: 'digest', label: 'settings.notif.digest', description: 'settings.notif.digestHint' },
+  { type: 'queue', label: 'settings.notif.queue', description: 'settings.notif.queueHint' },
 ]
 
 export function SettingsPage() {

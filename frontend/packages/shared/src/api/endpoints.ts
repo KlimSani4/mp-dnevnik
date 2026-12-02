@@ -356,6 +356,12 @@ export function createQueuesApi(client: ApiClient) {
     close(id: string) {
       return client.post<QueueDetail>(`/queues/${id}/close`)
     },
+    remove(id: string) {
+      return client.delete<void>(`/queues/${id}`)
+    },
+    removeStale(groupCode: string) {
+      return client.delete<{ deleted: number }>(`/queues/stale?group=${encodeURIComponent(groupCode)}`)
+    },
     result(id: string, entryId: string, result: QueueResult) {
       return client.post<QueueDetail>(`/queues/${id}/entries/${entryId}/result`, { result })
     },

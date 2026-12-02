@@ -65,7 +65,7 @@ export {
   useMyTeacherApplication,
   useApplyTeacher,
 } from './useModeration'
-export { useGroupQueues, useQueue, useQueueLessons, useOpenQueue, useQueueAction } from './useQueues'
+export { useGroupQueues, useQueue, useQueueLessons, useOpenQueue, useQueueAction, useDeleteQueue, useDeleteStaleQueues } from './useQueues'
 export type { QueueAction } from './useQueues'
 export { useSubjectList, useSubject, useSubjectAction } from './useSubjects'
 export type { SubjectAction } from './useSubjects'

@@ -4,7 +4,12 @@
 - открыть, начать, закрыть очередь и отмечать результат — староста, заместитель,
   помощник старосты группы и модератор платформы («ведущий»);
 - записаться, поменять ЛР, пропустить ход, выйти, попросить поменяться местами —
-  подтверждённый участник группы.
+  подтверждённый участник группы;
+- удалить прошедшую или ненужную очередь — ведущий.
+
+Уведомления в Telegram (тип «Очереди», отключается в настройках): группе — об
+открытии записи и начале сдачи, участнику — «вы следующий» и «ваша очередь».
+Рассылка идёт в фоне, после коммита: ответ на запрос её не ждёт.
 
 Все изменения очереди идут под SELECT … FOR UPDATE её строки: две кнопки, нажатые
 одновременно в боте и на сайте, не перепутают порядок.
@@ -12,6 +17,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
@@ -25,6 +31,7 @@ from sqlalchemy.orm import selectinload
 
 from src.core import queue_order
 from src.core.models.group import Group, Student, StudentRole
+from src.core.models.notification import NotificationPreference, NotificationType
 from src.core.models.queue import (
     LabQueue,
     LabQueueEntry,
@@ -99,12 +106,132 @@ async def telegram_notify(
         logger.warning("Queue notification failed", extra={"user_id": str(user_id)}, exc_info=True)
 
 
+# Фоновые рассылки: держим ссылки, чтобы задачи не собрал GC до завершения
+_background: set[asyncio.Task[None]] = set()
+
+Message = tuple[uuid.UUID, str, list[tuple[str, str]]]
+
+
+async def _telegram_send_many(messages: list[tuple[int, str, list[tuple[str, str]]]]) -> None:
+    """Разослать сообщения по chat_id; не больше 10 одновременно (лимиты Telegram)."""
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+    from src.gateways.telegram.bot import get_bot
+
+    try:
+        bot = await get_bot()
+    except Exception:  # noqa: BLE001 — нет токена (локально, тесты) — молча пропускаем
+        logger.warning("Queue broadcast skipped: bot is unavailable", exc_info=True)
+        return
+    gate = asyncio.Semaphore(10)
+
+    async def one(chat_id: int, text: str, buttons: list[tuple[str, str]]) -> None:
+        markup = (
+            InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [InlineKeyboardButton(text=t, callback_data=d) for t, d in buttons]
+                ]
+            )
+            if buttons
+            else None
+        )
+        async with gate:
+            try:
+                await bot.send_message(chat_id, text, parse_mode="HTML", reply_markup=markup)
+            except Exception:  # noqa: BLE001 — заблокировал бота и т.п.: остальным отправляем
+                logger.info("Queue broadcast to %s failed", chat_id, exc_info=True)
+
+    await asyncio.gather(*(one(c, t, b) for c, t, b in messages))
+
+
 class LabQueueService:
     def __init__(self, session: AsyncSession, notify: Notify | None = None) -> None:
         self.session = session
+        # Подставленный notify (тесты) — шлём через него по одному и ждём
+        self._custom_notify = notify is not None
         self._notify = notify or (
             lambda uid, text, buttons: telegram_notify(session, uid, text, buttons)
         )
+
+    # ─── Уведомления ───
+
+    async def _send(self, messages: list[Message]) -> None:
+        """Уведомления об очереди с учётом настройки «Очереди»; в бою — в фоне."""
+        if not messages:
+            return
+        user_ids = list({uid for uid, _, _ in messages})
+        muted = set(
+            (
+                await self.session.execute(
+                    select(NotificationPreference.user_id).where(
+                        NotificationPreference.user_id.in_(user_ids),
+                        NotificationPreference.type == NotificationType.QUEUE,
+                        NotificationPreference.enabled.is_(False),
+                    )
+                )
+            ).scalars()
+        )
+        messages = [m for m in messages if m[0] not in muted]
+        if self._custom_notify:
+            for uid, text, buttons in messages:
+                await self._notify(uid, text, buttons)
+            return
+        from src.core.models.user import Identity
+
+        chats = {
+            uid: int(ext)
+            for uid, ext in (
+                await self.session.execute(
+                    select(Identity.user_id, Identity.external_id).where(
+                        Identity.user_id.in_([m[0] for m in messages]),
+                        Identity.provider == "telegram",
+                    )
+                )
+            ).all()
+            if ext and str(ext).lstrip("-").isdigit()
+        }
+        batch = [(chats[uid], text, b) for uid, text, b in messages if uid in chats]
+        if not batch:
+            return
+        task = asyncio.create_task(_telegram_send_many(batch))
+        _background.add(task)
+        task.add_done_callback(_background.discard)
+
+    async def _group_members(
+        self, group_id: uuid.UUID, exclude: uuid.UUID | None
+    ) -> list[uuid.UUID]:
+        rows = (
+            await self.session.execute(
+                select(Student.user_id).where(Student.group_id == group_id, Student.verified)
+            )
+        ).scalars()
+        return [uid for uid in rows if uid != exclude]
+
+    @staticmethod
+    def _when(queue: LabQueue) -> str:
+        day = queue.lesson_date.strftime("%d.%m")
+        return f"{day}, {queue.start_time.strftime('%H:%M')}" if queue.start_time else day
+
+    def _turns(self, queue: LabQueue) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+        """Кто сдаёт и кто следующий — чтобы после изменения сообщить только новым."""
+        if queue.status != QueueStatus.STARTED:
+            return None, None
+        current = self._current(queue)
+        waiting = self._waiting(queue)
+        return (current.user_id if current else None, waiting[0].user_id if waiting else None)
+
+    async def _announce_turns(
+        self, queue: LabQueue, before: tuple[uuid.UUID | None, uuid.UUID | None]
+    ) -> None:
+        current, nxt = self._turns(queue)
+        title = escape(queue.title)
+        view = [("📋 Очередь", f"q:v:{queue.id.hex}")]
+        out: list[Message] = []
+        if current and current != before[0]:
+            out.append((current, f"🟢 <b>Ваша очередь!</b> Идите сдавать «{title}».", view))
+        if nxt and nxt != before[1] and nxt != before[0]:
+            out.append((nxt, f"⏳ Вы <b>следующий</b> в очереди «{title}» — подготовьтесь.", view))
+        await self._send(out)
 
     # ─── Доступ ───
 
@@ -125,6 +252,12 @@ class LabQueueService:
             return True
         student = await self._student(group_id, user.id)
         return bool(student and student.verified and student.role in HOST_ROLES)
+
+    async def require_host_for(self, queue_id: uuid.UUID, user: User) -> None:
+        queue = await self.session.get(LabQueue, queue_id)
+        if not queue:
+            raise NotFoundError("Queue not found")
+        await self.require_host(queue.group_id, user)
 
     async def require_host(self, group_id: uuid.UUID, user: User) -> None:
         if not await self.is_host(group_id, user):
@@ -400,6 +533,16 @@ class LabQueueService:
         )
         self.session.add(queue)
         await self.session.commit()
+        members = await self._group_members(group.id, exclude=user.id)
+        text = (
+            f"📋 Открыта запись в очередь: <b>{escape(queue.title)}</b>, {self._when(queue)}.\n"
+            f"Сдают до {queue.max_labs} ЛР за подход."
+        )
+        buttons = [
+            ("✋ Записаться", f"q:p:{queue.id.hex}:0"),
+            ("📋 Очередь", f"q:v:{queue.id.hex}"),
+        ]
+        await self._send([(uid, text, buttons) for uid in members])
         return await self.detail(queue.id, user)
 
     async def start(self, queue_id: uuid.UUID, user: User) -> QueueDetail:
@@ -419,6 +562,31 @@ class LabQueueService:
         queue.started_at = _now()
         self._promote_next(queue)
         await self.session.commit()
+
+        # Всей группе — что сдача началась: стоящим в очереди с местом, остальным — записаться
+        title = escape(queue.title)
+        line = {e.user_id: e for e in queue.entries if e.status in IN_LINE}
+        out: list[Message] = []
+        for uid in await self._group_members(queue.group_id, exclude=user.id):
+            e = line.get(uid)
+            if e is None:
+                out.append(
+                    (
+                        uid,
+                        f"▶️ Началась сдача: <b>{title}</b>. Ещё можно записаться.",
+                        [("✋ Записаться", f"q:p:{queue.id.hex}:0")],
+                    )
+                )
+            elif e.status == QueueEntryStatus.WAITING and e.position > 1:
+                out.append(
+                    (
+                        uid,
+                        f"▶️ Началась сдача: <b>{title}</b>. Вы {e.position}-й в очереди.",
+                        [("📋 Очередь", f"q:v:{queue.id.hex}")],
+                    )
+                )
+        await self._send(out)
+        await self._announce_turns(queue, (None, None))
         return await self.detail(queue.id, user)
 
     async def close(self, queue_id: uuid.UUID, user: User) -> QueueDetail:
@@ -432,6 +600,42 @@ class LabQueueService:
         await self.session.commit()
         return await self.detail(queue.id, user)
 
+    async def delete(self, queue_id: uuid.UUID, user: User) -> None:
+        """Удалить очередь — прошедшую или ненужную. Если в ней кто-то стоял — сообщим."""
+        queue = await self._load(queue_id, lock=True)
+        await self.require_host(queue.group_id, user)
+        waiting = [e.user_id for e in queue.entries if e.status in IN_LINE and e.user_id != user.id]
+        was_active = queue.status in ACTIVE and queue.lesson_date >= moscow_today()
+        title, when = escape(queue.title), self._when(queue)
+        await self.session.delete(queue)
+        await self.session.commit()
+        if was_active:
+            await self._send(
+                [(uid, f"🗑 Очередь «{title}» ({when}) удалена старостой.", []) for uid in waiting]
+            )
+
+    async def delete_stale(self, group_code: str, user: User) -> int:
+        """Удалить закрытые очереди и очереди прошлых дней. Возвращает, сколько удалено."""
+        group = await self._group(group_code)
+        await self.require_host(group.id, user)
+        stale = (
+            (
+                await self.session.execute(
+                    select(LabQueue).where(
+                        LabQueue.group_id == group.id,
+                        (LabQueue.status == QueueStatus.CLOSED)
+                        | (LabQueue.lesson_date < moscow_today()),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for q in stale:
+            await self.session.delete(q)
+        await self.session.commit()
+        return len(stale)
+
     async def mark(
         self, queue_id: uuid.UUID, entry_id: uuid.UUID, result: str, user: User
     ) -> QueueDetail:
@@ -440,6 +644,7 @@ class LabQueueService:
         await self.require_host(queue.group_id, user)
         if queue.status != QueueStatus.STARTED:
             raise ConflictError("Queue has not started")
+        before = self._turns(queue)
         entry = next((e for e in queue.entries if e.id == entry_id), None)
         if not entry or entry.status != QueueEntryStatus.CURRENT:
             raise ConflictError("This student is not at the desk now")
@@ -460,6 +665,7 @@ class LabQueueService:
         await self._cancel_swaps(queue.id, [entry.id])
         self._promote_next(queue)
         await self.session.commit()
+        await self._announce_turns(queue, before)
         return await self.detail(queue.id, user)
 
     async def _count_passed(self, queue: LabQueue, entry: LabQueueEntry) -> None:
@@ -507,6 +713,7 @@ class LabQueueService:
 
     async def join(self, queue_id: uuid.UUID, labs: list[int], user: User) -> QueueDetail:
         queue = await self._load(queue_id, lock=True)
+        before = self._turns(queue)
         self._require_active(queue)
         student = await self._require_member(queue.group_id, user)
         if len(labs) > queue.max_labs:
@@ -548,6 +755,7 @@ class LabQueueService:
         self._renumber(waiting)
         self._promote_next(queue)
         await self.session.commit()
+        await self._announce_turns(queue, before)
         return await self.detail(queue.id, user)
 
     async def update_labs(self, queue_id: uuid.UUID, labs: list[int], user: User) -> QueueDetail:
@@ -561,6 +769,7 @@ class LabQueueService:
 
     async def leave(self, queue_id: uuid.UUID, user: User) -> QueueDetail:
         queue = await self._load(queue_id, lock=True)
+        before = self._turns(queue)
         self._require_active(queue)
         mine = self._mine(queue, user)
         mine.status = QueueEntryStatus.LEFT
@@ -569,11 +778,13 @@ class LabQueueService:
         self._renumber(self._waiting(queue))
         self._promote_next(queue)
         await self.session.commit()
+        await self._announce_turns(queue, before)
         return await self.detail(queue.id, user)
 
     async def skip(self, queue_id: uuid.UUID, to_end: bool, user: User) -> QueueDetail:
         """Пропустить ход: на одно место назад или в конец. Сдающий тоже может уступить."""
         queue = await self._load(queue_id, lock=True)
+        before = self._turns(queue)
         self._require_active(queue)
         mine = self._mine(queue, user)
         waiting = self._waiting(queue)
@@ -593,6 +804,7 @@ class LabQueueService:
         await self._cancel_swaps(queue.id, [mine.id])
         self._promote_next(queue)
         await self.session.commit()
+        await self._announce_turns(queue, before)
         return await self.detail(queue.id, user)
 
     # ─── Обмен местами ───
@@ -643,6 +855,7 @@ class LabQueueService:
         if not swap:
             raise NotFoundError("Swap request not found")
         queue = await self._load(swap.queue_id, lock=True)
+        before = self._turns(queue)
         entries = {e.id: e for e in queue.entries}
         to_e, from_e = entries.get(swap.to_entry_id), entries.get(swap.from_entry_id)
         if not to_e or to_e.user_id != user.id:
@@ -665,6 +878,7 @@ class LabQueueService:
         else:
             swap.status = SwapStatus.DECLINED if not accept else SwapStatus.CANCELLED
         await self.session.commit()
+        await self._announce_turns(queue, before)
 
         if from_e is not None:
             who = escape(user.display_name or "Одногруппник")
