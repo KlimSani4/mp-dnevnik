@@ -25,7 +25,6 @@ _rate_limit_telegram = make_rate_limit_dependency("/api/v1/auth/telegram")
 _rate_limit_vk = make_rate_limit_dependency("/api/v1/auth/vk")
 _rate_limit_refresh = make_rate_limit_dependency("/api/v1/auth/refresh")
 
-BOT_USERNAME = "nexora_mpu_bot"
 AUTH_TOKEN_TTL = 600  # 10 minutes
 
 
@@ -119,7 +118,7 @@ async def telegram_bot_init(redis: RedisClient) -> dict[str, str]:
     key = f"auth_token:{token}"
     payload = json.dumps({"status": "pending", "created_at": int(time.time())})
     await redis.set(key, payload, ex=AUTH_TOKEN_TTL)
-    return {"token": token, "bot_username": BOT_USERNAME}
+    return {"token": token, "bot_username": settings.TELEGRAM_BOT_USERNAME}
 
 
 @router.get("/telegram/poll/{token}")

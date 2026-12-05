@@ -37,6 +37,7 @@ class Settings(BaseSettings):
 
     # Telegram
     TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_BOT_USERNAME: str = "nexora_mpu_bot"  # вход на сайте через бота
     TELEGRAM_WEBHOOK_URL: str = ""
     TELEGRAM_WEBHOOK_SECRET: str = ""
     # Свои иконки (кастомные эмодзи) в сообщениях и на кнопках. Telegram пускает их
