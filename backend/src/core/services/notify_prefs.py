@@ -70,6 +70,23 @@ def quiet(settings: Mapping[str, Any] | None) -> str:
     return value if value in QUIET_CHOICES else DEFAULT_QUIET
 
 
+def breaks_only(settings: Mapping[str, Any] | None) -> bool:
+    """Во время пары уведомления ждут перемены. По умолчанию выключено."""
+    return bool(_notify(settings).get("breaks"))
+
+
+def queue_open(settings: Mapping[str, Any] | None) -> bool:
+    """Сообщать, что в группе открыли очередь на сдачу. По умолчанию включено."""
+    value = _notify(settings).get("queue_open")
+    return True if value is None else bool(value)
+
+
+def muted_assignments(settings: Mapping[str, Any] | None) -> set[str]:
+    """Задания (uuid.hex), про которые человек попросил не напоминать."""
+    value = _notify(settings).get("muted")
+    return {str(v) for v in value} if isinstance(value, list) else set()
+
+
 def is_setup_done(settings: Mapping[str, Any] | None) -> bool:
     return bool(_notify(settings).get("setup"))
 

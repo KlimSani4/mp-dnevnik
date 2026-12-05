@@ -70,9 +70,18 @@ def _now() -> datetime:
 
 
 async def telegram_notify(
-    session: AsyncSession, user_id: uuid.UUID, text: str, buttons: list[tuple[str, str]]
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    text: str,
+    buttons: list[tuple[str, str]],
+    *,
+    defer: bool = False,
 ) -> None:
-    """Сообщение в Telegram с кнопками. Ошибки отправки не ломают действие."""
+    """Сообщение в Telegram с кнопками. Ошибки отправки не ломают действие.
+
+    defer — можно подождать перемены, если человек так настроил (#32). «Ваша очередь»
+    не ждёт: человек на паре и ждёт именно этого.
+    """
     try:
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
@@ -92,6 +101,25 @@ async def telegram_notify(
             else None
         )
         bot = await get_bot()
+        if defer:
+            from src.gateways.telegram.delivery import deliver, group_spans
+
+            user = await session.get(User, user_id)
+            student = (
+                await session.execute(select(Student).where(Student.user_id == user_id))
+            ).scalar_one_or_none()
+            now = datetime.now(tz=MOSCOW_TZ)
+            spans = await group_spans(session, student.group_id, now.date()) if student else []
+            await deliver(
+                bot,
+                int(identity.external_id),
+                text,
+                markup,
+                settings=dict(user.settings or {}) if user else None,
+                spans=spans,
+                now=now,
+            )
+            return
         await bot.send_message(
             int(identity.external_id), text, parse_mode="HTML", reply_markup=markup
         )
@@ -104,6 +132,9 @@ class LabQueueService:
         self.session = session
         self._notify = notify or (
             lambda uid, text, buttons: telegram_notify(session, uid, text, buttons)
+        )
+        self._notify_later = notify or (
+            lambda uid, text, buttons: telegram_notify(session, uid, text, buttons, defer=True)
         )
 
     # ─── Доступ ───
@@ -202,6 +233,35 @@ class LabQueueService:
         self._renumber(waiting[1:])
         nxt.position = 0
         return nxt
+
+    def _turns(self, queue: LabQueue) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+        """(кто сдаёт, кто следующий) — user_id."""
+        if queue.status != QueueStatus.STARTED:
+            return None, None
+        cur = self._current(queue)
+        waiting = self._waiting(queue)
+        return (cur.user_id if cur else None, waiting[0].user_id if waiting else None)
+
+    def _turn_messages(
+        self, queue: LabQueue, before: tuple[uuid.UUID | None, uuid.UUID | None]
+    ) -> list[tuple[uuid.UUID, str, list[tuple[str, str]]]]:
+        """Кому сообщить после изменения очереди. Считать до commit: после него
+        entries выгружены, а ленивая загрузка в async падает."""
+        cur, nxt = self._turns(queue)
+        title = escape(queue.title)
+        view = [("Открыть очередь", f"q:v:{queue.id.hex}")]
+        out: list[tuple[uuid.UUID, str, list[tuple[str, str]]]] = []
+        if cur and cur != before[0]:
+            out.append((cur, f"<b>Ваша очередь сдавать</b> · {title}", view))
+        if nxt and nxt != before[1] and nxt != cur:
+            out.append((nxt, f"Вы следующий в очереди · {title}", view))
+        return out
+
+    async def _send_turns(
+        self, messages: list[tuple[uuid.UUID, str, list[tuple[str, str]]]]
+    ) -> None:
+        for uid, text, buttons in messages:
+            await self._notify(uid, text, buttons)
 
     async def _cancel_swaps(self, queue_id: uuid.UUID, entry_ids: list[uuid.UUID]) -> None:
         stmt = select(LabQueueSwap).where(
@@ -400,10 +460,34 @@ class LabQueueService:
         )
         self.session.add(queue)
         await self.session.commit()
+        await self._announce_open(queue, group.id, user.id)
         return await self.detail(queue.id, user)
+
+    async def _announce_open(
+        self, queue: LabQueue, group_id: uuid.UUID, host_id: uuid.UUID
+    ) -> None:
+        """«Открыта очередь» участникам группы, кроме открывшего и тех, кто это выключил."""
+        from src.core.services import notify_prefs as np
+
+        rows = (
+            await self.session.execute(
+                select(User.id, User.settings)
+                .join(Student, Student.user_id == User.id)
+                .where(Student.group_id == group_id, Student.verified.is_(True), User.id != host_id)
+            )
+        ).all()
+        when = queue.lesson_date.strftime("%d.%m")
+        if queue.start_time:
+            when += f" {queue.start_time.strftime('%H:%M')}"
+        text = f"Открыта очередь на сдачу · <b>{escape(queue.title)}</b>, {when}"
+        join = [("Записаться", f"q:p:{queue.id.hex}:0")]
+        for uid, user_settings in rows:
+            if np.queue_open(user_settings):
+                await self._notify_later(uid, text, join)
 
     async def start(self, queue_id: uuid.UUID, user: User) -> QueueDetail:
         queue = await self._load(queue_id, lock=True)
+        before = self._turns(queue)
         await self.require_host(queue.group_id, user)
         if queue.status != QueueStatus.OPEN:
             raise ConflictError("Queue has already started or is closed")
@@ -418,7 +502,9 @@ class LabQueueService:
         queue.status = QueueStatus.STARTED
         queue.started_at = _now()
         self._promote_next(queue)
+        turns = self._turn_messages(queue, before)
         await self.session.commit()
+        await self._send_turns(turns)
         return await self.detail(queue.id, user)
 
     async def close(self, queue_id: uuid.UUID, user: User) -> QueueDetail:
@@ -437,6 +523,7 @@ class LabQueueService:
     ) -> QueueDetail:
         """Результат того, кто сдаёт: passed / failed / absent (нет на месте → в конец)."""
         queue = await self._load(queue_id, lock=True)
+        before = self._turns(queue)
         await self.require_host(queue.group_id, user)
         if queue.status != QueueStatus.STARTED:
             raise ConflictError("Queue has not started")
@@ -459,7 +546,9 @@ class LabQueueService:
                 await self._count_passed(queue, entry)
         await self._cancel_swaps(queue.id, [entry.id])
         self._promote_next(queue)
+        turns = self._turn_messages(queue, before)
         await self.session.commit()
+        await self._send_turns(turns)
         return await self.detail(queue.id, user)
 
     async def _count_passed(self, queue: LabQueue, entry: LabQueueEntry) -> None:
@@ -507,6 +596,7 @@ class LabQueueService:
 
     async def join(self, queue_id: uuid.UUID, labs: list[int], user: User) -> QueueDetail:
         queue = await self._load(queue_id, lock=True)
+        before = self._turns(queue)
         self._require_active(queue)
         student = await self._require_member(queue.group_id, user)
         if len(labs) > queue.max_labs:
@@ -547,7 +637,9 @@ class LabQueueService:
             waiting.append(entry)
         self._renumber(waiting)
         self._promote_next(queue)
+        turns = self._turn_messages(queue, before)
         await self.session.commit()
+        await self._send_turns(turns)
         return await self.detail(queue.id, user)
 
     async def update_labs(self, queue_id: uuid.UUID, labs: list[int], user: User) -> QueueDetail:
@@ -561,6 +653,7 @@ class LabQueueService:
 
     async def leave(self, queue_id: uuid.UUID, user: User) -> QueueDetail:
         queue = await self._load(queue_id, lock=True)
+        before = self._turns(queue)
         self._require_active(queue)
         mine = self._mine(queue, user)
         mine.status = QueueEntryStatus.LEFT
@@ -568,12 +661,15 @@ class LabQueueService:
         await self._cancel_swaps(queue.id, [mine.id])
         self._renumber(self._waiting(queue))
         self._promote_next(queue)
+        turns = self._turn_messages(queue, before)
         await self.session.commit()
+        await self._send_turns(turns)
         return await self.detail(queue.id, user)
 
     async def skip(self, queue_id: uuid.UUID, to_end: bool, user: User) -> QueueDetail:
         """Пропустить ход: на одно место назад или в конец. Сдающий тоже может уступить."""
         queue = await self._load(queue_id, lock=True)
+        before = self._turns(queue)
         self._require_active(queue)
         mine = self._mine(queue, user)
         waiting = self._waiting(queue)
@@ -592,7 +688,9 @@ class LabQueueService:
         self._renumber(new_order)
         await self._cancel_swaps(queue.id, [mine.id])
         self._promote_next(queue)
+        turns = self._turn_messages(queue, before)
         await self.session.commit()
+        await self._send_turns(turns)
         return await self.detail(queue.id, user)
 
     # ─── Обмен местами ───

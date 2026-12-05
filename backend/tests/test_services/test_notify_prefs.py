@@ -99,3 +99,11 @@ def test_format_evening() -> None:
 
 def test_morning_text_unchanged() -> None:
     assert dd.format_morning([], [], date(2026, 11, 28)) == "<h3>☀️ Сегодня пар нет</h3>"
+
+
+def test_breaks_queue_and_muted_defaults() -> None:
+    assert np.breaks_only({}) is False
+    assert np.queue_open({}) is True
+    assert np.muted_assignments({}) == set()
+    s = {"notify": {"breaks": True, "queue_open": False, "muted": ["ab"]}}
+    assert np.breaks_only(s) and not np.queue_open(s) and np.muted_assignments(s) == {"ab"}

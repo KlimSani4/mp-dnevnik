@@ -42,6 +42,10 @@ _COMMAND_ICONS = {
 }
 HOME_COMMANDS = [(_COMMAND_ICONS[c], c, d) for c, d in COMMANDS if c in _COMMAND_ICONS]
 
+# В меню Telegram — одна команда. Остальные работают, если их набрать, но бот не
+# повторяет сайт: смотреть расписание, задания и очереди — в мини-аппе (#32).
+MENU: list[tuple[str, str]] = [("start", "группа, уведомления, открыть Nexora")]
+
 # Auth tokens are URL-safe base64 strings (no special chars except - and _)
 _AUTH_TOKEN_RE = re.compile(r"^[A-Za-z0-9_\-]{16,}$")
 
@@ -125,21 +129,28 @@ async def cmd_start(message: Message) -> None:
     if groups:
         code, role, verified = groups[0]
         status = ROLE_TITLES.get(role, role) if verified else "заявка ждёт старосту"
-        rows = "".join(
-            f"<tr><td>{ic(icon)} /{cmd}</td><td>{what}</td></tr>"
-            for icon, cmd, what in HOME_COMMANDS
-        )
+        from src.gateways.telegram.handlers.notify import load_prefs, open_settings_button
+        from src.gateways.telegram.ui import site_button
+
+        prefs = await load_prefs(tg_user.id)
         welcome_text = (
-            f"<h3>С возвращением, {esc(tg_user.first_name)}</h3>"
-            f"<p>{ic('group')} <b>{esc(code)}</b> · {status}</p>"
-            f"<table compact>{rows}</table>"
+            f"<h3>{ic('home')} Nexora</h3>"
+            "<table compact>"
+            f"<tr><td>{ic('group')} <b>Группа</b></td><td>{esc(code)} · {status}</td></tr>"
+            + (
+                f"<tr><td>{ic('class')} <b>Присылаю</b></td><td>{sending(prefs)}</td></tr>"
+                if prefs
+                else ""
+            )
+            + "</table>"
+            "<p>Расписание, задания и очереди — в Nexora. Сюда приходит только то, "
+            "что вы включили.</p>"
         )
         setup = [] if await _setup_done(tg_user.id) else [[wizard_button()]]
         keyboard = InlineKeyboardMarkup(
             inline_keyboard=[
+                [site_button("Открыть Nexora", icon="home"), open_settings_button()],
                 *setup,
-                [button("Открыть сайт", "web", url=SITE_URL)],
-                [button("Как это работает", "help", callback_data="guide:menu")],
             ]
         )
     else:
@@ -191,6 +202,26 @@ async def _join_by_invite(message: Message, token: str) -> None:
         return
     text, markup, _ = await _join(tg_user.id, code, joined_via="invite")
     await rich.answer(message, text, markup)
+
+
+def sending(p: object) -> str:
+    """Что и когда присылаю — одной строкой для /start."""
+    from src.core.models.notification import NotificationType as T
+    from src.gateways.telegram.handlers.notify import Prefs
+
+    assert isinstance(p, Prefs)
+    what = [
+        name
+        for name, on in (
+            ("дедлайны", p.on(T.DEADLINE)),
+            ("открытие очереди", p.queue_open),
+            ("сводку", p.on(T.DIGEST)),
+            ("перед парой", p.on(T.CLASS_REMINDER)),
+        )
+        if on
+    ]
+    when = "только на переменах" if p.breaks else "в любое время, кроме тишины"
+    return f"{', '.join(what) or 'ничего'}; {when}"
 
 
 async def _setup_done(tg_id: int) -> bool:

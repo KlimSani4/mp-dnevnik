@@ -82,3 +82,77 @@ async def test_wizard_quiet_path_is_two_steps(sim: BotSim) -> None:
     assert "<td>выключена</td>" in done.split("Сводка", 1)[1][:40]
     await u.send("/start")
     assert "Настроить уведомления" not in " ".join(u.last().buttons())
+
+
+async def _student_with_assignment(sim: BotSim, tg_id: int) -> str:
+    from sqlalchemy import select
+
+    from src.core.models.assignment import Assignment
+    from src.core.models.group import Group, Student
+    from src.core.models.schedule import Subject
+
+    u = sim.user(tg_id, "Вера")
+    await u.send("/start")
+    await u.press("Указать группу")
+    await u.send("241-327")
+    async with notify.get_session() as s:
+        student = (await s.execute(select(Student))).scalars().one()
+        student.verified = True
+        group = await s.get(Group, student.group_id)
+        assert group is not None
+        subject = Subject(name="Сети ЭВМ", group_id=group.id, is_custom=False)
+        s.add(subject)
+        await s.flush()
+        a = Assignment(
+            group_id=group.id, subject_id=subject.id, title="ЛР 3", author_id=student.user_id
+        )
+        s.add(a)
+        await s.commit()
+        return a.id.hex
+
+
+async def test_deadline_buttons_done_undone_forget(sim: BotSim) -> None:
+    from sqlalchemy import select
+
+    from src.core.models.assignment import TaskState, TaskStatus
+
+    hex_id = await _student_with_assignment(sim, 1003)
+    u = sim.user(1003, "Вера")
+    kb = notify.deadline_keyboard(hex_id)
+    await sim.bot.send_message(1003, "ЛР 3 — до завтра", reply_markup=kb)
+    reminder = u.last()
+    assert reminder.buttons() == ["Сдал", "Открыть на сайте", "Не напоминать об этом задании"]
+
+    await u.press("Сдал")
+    assert "На проверке" in reminder.text and reminder.buttons() == ["Снять отметку"]
+    async with notify.get_session() as s:
+        assert await s.scalar(select(TaskStatus.state)) == TaskState.REVIEW
+
+    await u.press("Снять отметку")
+    # симулятор не хранит entities, поэтому сверяем без разметки
+    assert "На проверке" not in reminder.text and "Сдал" in reminder.buttons()
+    async with notify.get_session() as s:
+        assert await s.scalar(select(TaskStatus.state)) == TaskState.TODO
+
+    await u.press("Не напоминать")
+    assert "больше не напомню" in reminder.text and reminder.buttons() == ["Вернуть"]
+    prefs = await notify.load_prefs(1003)
+    assert prefs is not None and prefs.settings["notify"]["muted"] == [hex_id]
+    await u.press("Вернуть")
+    prefs = await notify.load_prefs(1003)
+    assert prefs is not None and prefs.settings["notify"]["muted"] == []
+
+
+async def test_returning_start_points_to_site(sim: BotSim) -> None:
+    await _student_with_assignment(sim, 1004)
+    u = sim.user(1004, "Вера")
+    await u.send("/start")
+    screen = u.last()
+    assert "241-327" in screen.text and "Присылаю" in screen.text
+    assert {"Открыть Nexora", "Уведомления"} <= set(screen.buttons())
+    await u.press("Уведомления")
+    labels = " ".join(u.last().buttons())
+    assert "Только на переменах" in labels and "Очередь открыта" in labels
+    await u.press("Только на переменах")
+    prefs = await notify.load_prefs(1004)
+    assert prefs is not None and prefs.breaks

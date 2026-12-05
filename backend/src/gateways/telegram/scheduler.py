@@ -13,7 +13,6 @@ from apscheduler.triggers.cron import CronTrigger
 
 from src.core.models.notification import NotificationType
 from src.core.services import notify_prefs as np
-from src.gateways.telegram import rich
 from src.shared.emoji import icon_id
 
 logger = logging.getLogger(__name__)
@@ -276,9 +275,11 @@ async def _send_daily_digest(slot: str) -> None:
     from src.core.services.assignment import AssignmentService
     from src.core.services.schedule import ScheduleService
     from src.gateways.telegram.bot import get_bot
+    from src.gateways.telegram.delivery import deliver, group_spans
     from src.gateways.telegram.deps import get_session
 
-    today = datetime.now(tz=MOSCOW_TZ).date()
+    now = datetime.now(tz=MOSCOW_TZ)
+    today = now.date()
     morning = slot in np.MORNING_TIMES
     day = today if morning else today + timedelta(days=1)
     fmt = dd.format_morning if morning else dd.format_evening
@@ -320,6 +321,7 @@ async def _send_daily_digest(slot: str) -> None:
                 if not recipients:
                     continue
 
+                spans: list[Any] | None = None
                 day_schedule = await schedule_service.get_day_schedule(group.code, day)
                 lessons = [
                     dd.DigestLesson(
@@ -371,12 +373,18 @@ async def _send_daily_digest(slot: str) -> None:
                     ):
                         continue
                     bot = bot or await get_bot()
+                    if spans is None:
+                        spans = await group_spans(session, group.id, now.date())
                     try:
-                        await rich.send(
+                        await deliver(
                             bot,
                             int(identity.external_id),
                             fmt(lessons, deadlines, today),
                             mute_keyboard(NotificationType.DIGEST),
+                            settings=users[student.user_id].settings,
+                            spans=spans,
+                            now=now,
+                            as_rich=True,
                         )
                     except Exception as e:
                         logger.warning(
@@ -438,8 +446,9 @@ async def send_deadline_reminders() -> None:
     from src.core.services import daily_digest as dd
     from src.core.services.assignment import AssignmentService
     from src.gateways.telegram.bot import get_bot
+    from src.gateways.telegram.delivery import deliver, group_spans
     from src.gateways.telegram.deps import get_session
-    from src.gateways.telegram.handlers.notify import DoneCb
+    from src.gateways.telegram.handlers.notify import deadline_keyboard
 
     now = datetime.now(tz=MOSCOW_TZ)
 
@@ -491,6 +500,7 @@ async def send_deadline_reminders() -> None:
                 done = await _done_pairs(
                     session, [s.id for s in students], [a.id for a, _, _ in reminders]
                 )
+                spans: list[Any] | None = None
 
                 for student in students:
                     user = users.get(student.user_id)
@@ -507,26 +517,28 @@ async def send_deadline_reminders() -> None:
                     identity = await identity_repo.get_user_telegram_identity(student.user_id)
                     if not identity or not identity.external_id:
                         continue
+                    muted = np.muted_assignments(user.settings)
                     for assignment, text, notif_type in mine:
+                        if assignment.id.hex in muted:
+                            continue
                         if await _is_duplicate(
                             str(student.user_id), notif_type, str(assignment.id), _DAILY_DEDUP_TTL
                         ):
                             continue
                         bot = bot or await get_bot()
+                        if spans is None:
+                            spans = await group_spans(session, group.id, now.date())
+                        dl = assignment.deadline
                         try:
-                            await bot.send_message(
-                                chat_id=int(identity.external_id),
-                                text=text,
-                                parse_mode="HTML",
-                                reply_markup=mute_keyboard(
-                                    NotificationType.DEADLINE,
-                                    InlineKeyboardButton(
-                                        text="Сдал",
-                                        style="success",
-                                        icon_custom_emoji_id=icon_id("done"),
-                                        callback_data=DoneCb(assignment=assignment.id.hex).pack(),
-                                    ),
-                                ),
+                            await deliver(
+                                bot,
+                                int(identity.external_id),
+                                text,
+                                deadline_keyboard(assignment.id.hex),
+                                settings=user.settings,
+                                spans=spans,
+                                now=now,
+                                deadline=dl if dl is None or dl.tzinfo else dl.replace(tzinfo=UTC),
                             )
                         except Exception as e:
                             logger.warning(
@@ -538,6 +550,15 @@ async def send_deadline_reminders() -> None:
                     "Failed to process deadline reminders for group",
                     extra={"group": group.code, "error": str(e)},
                 )
+
+
+@_single_instance("flush_deferred")
+async def flush_deferred_notifications() -> None:
+    """Раз в минуту: отложенные до перемены уведомления, чьё время пришло (#32)."""
+    from src.gateways.telegram.bot import get_bot
+    from src.gateways.telegram.delivery import flush_deferred
+
+    await flush_deferred(await get_bot(), datetime.now(tz=MOSCOW_TZ))
 
 
 @_single_instance("sync_all_schedules")
@@ -598,6 +619,13 @@ def start_scheduler() -> None:
         send_upcoming_class_notifications,
         CronTrigger(minute="*"),
         id="upcoming_class_notifications",
+        replace_existing=True,
+        misfire_grace_time=30,
+    )
+    scheduler.add_job(
+        flush_deferred_notifications,
+        CronTrigger(minute="*"),
+        id="flush_deferred",
         replace_existing=True,
         misfire_grace_time=30,
     )

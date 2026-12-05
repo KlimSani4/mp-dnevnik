@@ -45,6 +45,50 @@ class DoneCb(CallbackData, prefix="done"):
     assignment: str  # uuid.hex: 32 символа, с запасом до лимита callback_data в 64 байта
 
 
+class UndoneCb(CallbackData, prefix="undone"):
+    assignment: str
+
+
+class ForgetCb(CallbackData, prefix="forget"):
+    """«Не напоминать об этом задании» (forget=1) и «Вернуть» (forget=0)."""
+
+    assignment: str
+    forget: int
+
+
+def deadline_keyboard(assignment_hex: str) -> InlineKeyboardMarkup:
+    """Под напоминанием о сроке: сдать, открыть на сайте, не напоминать про это задание."""
+    from src.gateways.telegram.ui import site_button
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="Сдал",
+                    style=ButtonStyle.SUCCESS,
+                    icon_custom_emoji_id=icon_id("done"),
+                    callback_data=DoneCb(assignment=assignment_hex).pack(),
+                ),
+                site_button(
+                    "Открыть на сайте", f"/assignments?task={uuid.UUID(hex=assignment_hex)}"
+                ),
+            ],
+            [
+                InlineKeyboardButton(
+                    text="Не напоминать об этом задании",
+                    icon_custom_emoji_id=icon_id("mute"),
+                    callback_data=ForgetCb(assignment=assignment_hex, forget=1).pack(),
+                )
+            ],
+        ]
+    )
+
+
+def _reminder_text(message: Message) -> str:
+    """Исходный текст напоминания: всё, что дописали после него, отделено пустой строкой."""
+    return (message.html_text or "").split("\n\n")[0]
+
+
 # ─── Данные ───
 
 
@@ -69,6 +113,14 @@ class Prefs:
     @property
     def minutes(self) -> int:
         return cr.reminder_minutes(self.settings)
+
+    @property
+    def breaks(self) -> bool:
+        return np.breaks_only(self.settings)
+
+    @property
+    def queue_open(self) -> bool:
+        return np.queue_open(self.settings)
 
 
 async def load_prefs(tg_id: int) -> Prefs | None:
@@ -239,8 +291,10 @@ def summary(p: Prefs) -> str:
     quiet = "нет" if p.quiet == "off" else np.format_quiet(p.quiet)
     rows = [
         line("deadline", "Дедлайны", deadline),
+        line("queue", "Очередь", "когда открыли" if p.queue_open else "только когда подходит ваша"),
         line("digest", "Сводка", digest),
         line("class", "Перед парой", remind),
+        line("time", "Только на переменах", "да" if p.breaks else "нет"),
         line("quiet", "Тишина", quiet),
     ]
     return "<table compact striped>" + "".join(rows) + "</table>"
@@ -310,6 +364,10 @@ def _set(key: str, value: str) -> str:
     return SetCb(key=key, value=value).pack()
 
 
+def open_settings_button() -> InlineKeyboardButton:
+    return _btn("Уведомления", _set("open", "1"), icon="class")
+
+
 def _toggle(name: str, key: str, on: bool, icon: str) -> InlineKeyboardButton:
     return _btn(f"{name}: {'вкл' if on else 'выкл'}", _set(key, str(int(not on))), icon=icon)
 
@@ -322,10 +380,11 @@ def settings_view(p: Prefs) -> tuple[str, InlineKeyboardMarkup]:
     text = (
         f"<h3>{ic('class')} Уведомления</h3>"
         f"{summary(p)}"
-        "<footer>Расписание — /schedule, дедлайны — /deadlines</footer>"
+        "<footer>Расписание, задания и очереди — на сайте</footer>"
     )
     rows: list[list[InlineKeyboardButton]] = [
         [_toggle("Дедлайны", "deadline", p.on(T.DEADLINE), "deadline")],
+        [_toggle("Очередь открыта", "queue_open", p.queue_open, "queue")],
         [_toggle("Сводка", "digest", p.on(T.DIGEST), "digest")],
     ]
     if p.on(T.DIGEST):
@@ -343,6 +402,7 @@ def settings_view(p: Prefs) -> tuple[str, InlineKeyboardMarkup]:
                 for m in cr.MINUTES_CHOICES
             ]
         )
+    rows.append([_toggle("Только на переменах", "breaks", p.breaks, "time")])
     rows.append(
         [
             _choice(
@@ -376,6 +436,8 @@ async def on_setting(callback: CallbackQuery, callback_data: SetCb) -> None:
         ok = await save_prefs(tg_id, minutes=int(value))
     elif key == "quiet" and value in np.QUIET_CHOICES:
         ok = await save_prefs(tg_id, quiet=value)
+    elif key in ("breaks", "queue_open") and value in ("0", "1"):
+        ok = await save_prefs(tg_id, **{key: value == "1"})
     elif key != "open":
         await callback.answer()
         return
@@ -488,9 +550,97 @@ async def on_done(callback: CallbackQuery, callback_data: DoneCb) -> None:
         return
     await callback.answer("Отмечено: на проверке")
     if isinstance(callback.message, Message) and callback.message.html_text:
+        undo = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text="Снять отметку",
+                        callback_data=UndoneCb(assignment=callback_data.assignment).pack(),
+                    )
+                ]
+            ]
+        )
         await callback.message.edit_text(
-            f"{callback.message.html_text}\n\n{ic('done')} <i>Сдано, ждёт проверки. Больше не напомню.</i>",
-            reply_markup=None,
+            f"{_reminder_text(callback.message)}\n\n{ic('done')} <i>На проверке — на сайте так же. "
+            "Больше не напомню.</i>",
+            reply_markup=undo,
+        )
+
+
+async def _set_state(callback: CallbackQuery, assignment_hex: str, state: object) -> bool:
+    from src.core.repositories.user import UserRepository
+    from src.core.services.assignment import AssignmentService
+    from src.shared.exceptions import AppException
+
+    try:
+        async with get_session() as session:
+            user = await UserRepository(session).get_by_identity(
+                "telegram", str(callback.from_user.id)
+            )
+            if not user:
+                await callback.answer("Сначала войдите через /start", show_alert=True)
+                return False
+            await AssignmentService(session).update_task_status(
+                user.id,
+                uuid.UUID(hex=assignment_hex),
+                state,  # type: ignore[arg-type]
+            )
+    except (AppException, ValueError):
+        await callback.answer("Задание не найдено или вы уже не в группе", show_alert=True)
+        return False
+    return True
+
+
+@router.callback_query(UndoneCb.filter())
+async def on_undone(callback: CallbackQuery, callback_data: UndoneCb) -> None:
+    from src.core.models.assignment import TaskState
+
+    if not await _set_state(callback, callback_data.assignment, TaskState.TODO):
+        return
+    await callback.answer("Отметка снята")
+    if isinstance(callback.message, Message) and callback.message.html_text:
+        await callback.message.edit_text(
+            _reminder_text(callback.message),
+            reply_markup=deadline_keyboard(callback_data.assignment),
+        )
+
+
+@router.callback_query(ForgetCb.filter())
+async def on_forget(callback: CallbackQuery, callback_data: ForgetCb) -> None:
+    prefs = await load_prefs(callback.from_user.id)
+    if prefs is None:
+        await callback.answer("Сначала войдите через /start", show_alert=True)
+        return
+    muted = np.muted_assignments(prefs.settings)
+    if callback_data.forget:
+        muted.add(callback_data.assignment)
+    else:
+        muted.discard(callback_data.assignment)
+    await save_prefs(callback.from_user.id, muted=sorted(muted))
+    await callback.answer()
+    if not (isinstance(callback.message, Message) and callback.message.html_text):
+        return
+    original = _reminder_text(callback.message)
+    if callback_data.forget:
+        back = InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text="Вернуть",
+                        callback_data=ForgetCb(
+                            assignment=callback_data.assignment, forget=0
+                        ).pack(),
+                    )
+                ]
+            ]
+        )
+        await callback.message.edit_text(
+            f"{original}\n\n{ic('mute')} <i>Про это задание больше не напомню.</i>",
+            reply_markup=back,
+        )
+    else:
+        await callback.message.edit_text(
+            original, reply_markup=deadline_keyboard(callback_data.assignment)
         )
 
 

@@ -381,7 +381,9 @@ async def bot(world: World, monkeypatch: pytest.MonkeyPatch) -> World:
         async with world.maker() as s:
             yield s
 
-    async def notify(_s: object, uid: uuid.UUID, text: str, buttons: list[tuple[str, str]]) -> None:
+    async def notify(
+        _s: object, uid: uuid.UUID, text: str, buttons: list[tuple[str, str]], **_kw: object
+    ) -> None:
         world.sent.append((uid, text, buttons))
 
     async def show(callback: Any, text: str, reply_markup: Any = None) -> None:
@@ -473,3 +475,31 @@ async def test_bot_full_flow(bot: World) -> None:
 async def test_bot_without_account() -> None:
     cb = await press(999, "q:l")
     assert cb.alert and "/start" in cb.alert
+
+
+async def test_open_and_turn_notifications(world: World) -> None:
+    w = world
+    async with w.maker() as s:
+        boris = await s.get(User, w.users["boris"].id)
+        assert boris is not None
+        boris.settings = {"notify": {"queue_open": False}}
+        await s.commit()
+
+    qid = await _open(w)
+    by = {u.id: n for n, u in w.users.items()}
+    opened = {by[uid] for uid, text, _ in w.sent if text.startswith("Открыта очередь")}
+    assert opened == {"anna", "vera", "gleb"}  # без старосты, неподтверждённого и выключившего
+    assert w.sent[0][2] == [("Записаться", f"q:p:{qid.hex}:0")]
+
+    for n in ("anna", "boris", "vera"):
+        await w.run("join", qid, [1], w.users[n])
+    w.sent.clear()
+    q = await w.run("start", qid, w.users["head"])
+    assert [(by[uid], text.split(" · ")[0]) for uid, text, _ in w.sent] == [
+        ("anna", "<b>Ваша очередь сдавать</b>"),
+        ("boris", "Вы следующий в очереди"),
+    ]
+
+    w.sent.clear()
+    await w.run("mark", qid, q.entries[0].id, "passed", w.users["head"])
+    assert [by[uid] for uid, _, _ in w.sent] == ["boris", "vera"]

@@ -61,12 +61,19 @@ def create_dispatcher() -> Dispatcher:
 
 async def set_commands(bot: Bot) -> None:
     """Команды в меню Telegram (#158). Ошибка не мешает боту стартовать."""
-    from aiogram.types import BotCommand
+    from aiogram.types import BotCommand, MenuButtonCommands, MenuButtonWebApp, WebAppInfo
 
-    from src.gateways.telegram.handlers.start import COMMANDS
+    from src.gateways.telegram.handlers.start import MENU
 
     try:
-        await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in COMMANDS])
+        await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in MENU])
+        # Кнопка меню чата открывает сайт мини-аппом, если он настроен
+        menu = (
+            MenuButtonWebApp(text="Nexora", web_app=WebAppInfo(url=settings.TELEGRAM_WEBAPP_URL))
+            if settings.TELEGRAM_WEBAPP_URL
+            else MenuButtonCommands()
+        )
+        await bot.set_chat_menu_button(menu_button=menu)
     except Exception:  # noqa: BLE001
         logger.warning("set_my_commands failed", exc_info=True)
 
