@@ -13,6 +13,7 @@ import { NotificationsPage } from './pages/NotificationsPage'
 import { OnboardingPage } from './pages/OnboardingPage'
 import { ModerationPage } from './pages/ModerationPage'
 import { JoinPage } from './pages/JoinPage'
+import { TelegramGate } from './components/TelegramGate'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -27,6 +28,7 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
+        <TelegramGate>
         <Routes>
           <Route path="/onboarding" element={<OnboardingPage />} />
           <Route path="/join/:token" element={<JoinPage />} />
@@ -45,6 +47,7 @@ export function App() {
             </Route>
           </Route>
         </Routes>
+        </TelegramGate>
       </BrowserRouter>
     </QueryClientProvider>
   )
