@@ -38,9 +38,54 @@
 }
 
 @layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+
   html {
     @apply antialiased;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #cbd5e1 transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background-color: #cbd5e1;
+    background-clip: padding-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: #ee751b;
+  }
+
+  .dark * {
+    scrollbar-color: #52525b transparent;
+  }
+
+  .dark *::-webkit-scrollbar-thumb {
+    background-color: #52525b;
+  }
+
+  .dark *::-webkit-scrollbar-thumb:hover {
+    background-color: #ee751b;
   }
 
   body {
@@ -152,33 +197,7 @@
     @apply min-w-[44px] min-h-[44px];
   }
 
-  /* Scrollbar */
-  .scrollbar-thin {
-    scrollbar-width: thin;
-    scrollbar-color: theme('colors.surface.300') transparent;
-  }
-
-  .dark .scrollbar-thin {
-    scrollbar-color: theme('colors.surface.600') transparent;
-  }
-
-  .scrollbar-thin::-webkit-scrollbar {
-    width: 6px;
-  }
-
-  .scrollbar-thin::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  .scrollbar-thin::-webkit-scrollbar-thumb {
-    background-color: theme('colors.surface.300');
-    border-radius: 3px;
-  }
-
-  .dark .scrollbar-thin::-webkit-scrollbar-thumb {
-    background-color: theme('colors.surface.600');
-  }
-
+  /* Scrollbar appearance is defined globally in the base layer. */
   /* Progress bar */
   .progress-bar {
     @apply h-2 bg-surface-100 rounded-full overflow-hidden;

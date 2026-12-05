@@ -1,15 +1,21 @@
 import clsx from 'clsx'
 import { format, formatDistanceToNow, isPast, startOfDay } from 'date-fns'
 import { useState, useCallback } from 'react'
-import { Modal, Button, Badge, Avatar, DatePicker, Icon, Input } from './ui'
+import { Modal, Button, Badge, Avatar, DatePicker, Dropdown, Icon, Input } from './ui'
 import { PriorityDropdown } from './PriorityDropdown'
-import { useUpdateAssignment, useDeleteAssignment } from '@nexora/shared'
+import { useUpdateAssignment, useDeleteAssignment, useUpdateTask } from '@nexora/shared'
+import { Markdown } from './Markdown'
 import {
   type Priority,
   type TaskState,
   type Task,
+  type WorkKind,
   PRIORITY_LABELS,
   PRIORITY_BADGE_VARIANT,
+  WORK_KINDS,
+  workLabel,
+  isAutoTitle,
+  autoTitle,
 } from '../types/assignments'
 import { useAuthorName } from '../hooks/useAuthorName'
 import { dateLocale, translate, useT, type MessageKey } from '../i18n'
@@ -34,11 +40,13 @@ const STATE_LABELS: Record<TaskState, MessageKey> = {
 
 /* ─── Helpers ─── */
 
-function formatDeadline(deadline: string): string {
+function formatDeadline(deadline: string | null): string {
+  if (!deadline) return translate('assign.noDeadline')
   return format(new Date(deadline), 'd MMMM yyyy, HH:mm', { locale: dateLocale() })
 }
 
-function formatDeadlineShort(deadline: string): string {
+function formatDeadlineShort(deadline: string | null): string {
+  if (!deadline) return translate('assign.noDeadline')
   return format(new Date(deadline), 'd MMM yyyy', { locale: dateLocale() })
 }
 
@@ -46,7 +54,8 @@ function formatCreatedAt(date: string): string {
   return format(new Date(date), 'd MMMM yyyy', { locale: dateLocale() })
 }
 
-function getRelativeDeadline(deadline: string): string {
+function getRelativeDeadline(deadline: string | null): string {
+  if (!deadline) return ''
   const dl = startOfDay(new Date(deadline))
   if (isPast(dl)) {
     return translate('assign.overdueAgo', { d: formatDistanceToNow(dl, { locale: dateLocale(), addSuffix: true }) })
@@ -54,13 +63,14 @@ function getRelativeDeadline(deadline: string): string {
   return translate('assign.timeLeft', { d: formatDistanceToNow(dl, { locale: dateLocale() }) })
 }
 
-function isOverdue(deadline: string): boolean {
+function isOverdue(deadline: string | null): boolean {
+  if (!deadline) return false
   return isPast(startOfDay(new Date(deadline)))
 }
 
 /** Format ISO datetime → date string for <input type="date"> */
-function isoToDateInput(iso: string): string {
-  return iso.slice(0, 10)
+function isoToDateInput(iso: string | null): string {
+  return iso ? iso.slice(0, 10) : ''
 }
 
 /* ─── Component ─── */
@@ -85,33 +95,47 @@ function AssignmentDetailModal({
   const [editDeadline, setEditDeadline] = useState('')
   const [editPriority, setEditPriority] = useState<string>('normal')
   const [editLink, setEditLink] = useState('')
+  const [editMaxPoints, setEditMaxPoints] = useState('')
+  const [editKind, setEditKind] = useState<WorkKind | null>(null)
+  const [editNumber, setEditNumber] = useState('')
 
   const enterEditMode = useCallback(() => {
     if (!task) return
     const a = task.assignment
-    setEditTitle(a.title)
+    // Автоназвание («Лабораторная работа №6») — пустое поле: сменится вместе с номером
+    setEditTitle(isAutoTitle(a) ? '' : a.title)
     setEditDescription(a.description ?? '')
     setEditDeadline(isoToDateInput(a.deadline))
     setEditPriority(a.priority)
     setEditLink(a.link ?? '')
+    setEditMaxPoints(a.max_points != null ? String(a.max_points) : '')
+    setEditKind(a.kind ?? null)
+    setEditNumber(a.number != null ? String(a.number) : '')
     setEditMode(true)
   }, [task])
 
   const cancelEdit = useCallback(() => {
     setEditMode(false)
   }, [])
+  const ignoreClose = useCallback(() => {}, [])
 
   const handleSave = useCallback(() => {
     if (!task) return
+    if (!editTitle.trim() && !editKind) return // обычному заданию название обязательно
     updateAssignment.mutate(
       {
         id: task.assignment.id,
         data: {
+          // Пусто у работы — бэкенд поставит «Лабораторная работа №6»
           title: editTitle.trim(),
           description: editDescription.trim() || undefined,
-          deadline: editDeadline ? new Date(editDeadline).toISOString() : undefined,
+          // Пустой дедлайн — снять его (лаба из плана без срока)
+          deadline: editDeadline ? new Date(editDeadline).toISOString() : null,
           priority: editPriority as Priority,
           link: editLink.trim() || undefined,
+          max_points: parsePoints(editMaxPoints),
+          kind: editKind,
+          number: editKind && editNumber.trim() !== '' ? Math.max(0, Math.round(Number(editNumber)) || 0) : null,
         },
       },
       {
@@ -120,7 +144,7 @@ function AssignmentDetailModal({
         },
       },
     )
-  }, [task, updateAssignment, editTitle, editDescription, editDeadline, editPriority, editLink])
+  }, [task, updateAssignment, editTitle, editDescription, editDeadline, editPriority, editLink, editMaxPoints, editKind, editNumber])
 
   const handleDelete = useCallback(() => {
     if (!task) return
@@ -183,7 +207,12 @@ function AssignmentDetailModal({
   }
 
   return (
-    <Modal open={!!task} onClose={handleClose} hideCloseButton scrollOnOverflow className="!max-w-2xl !overflow-visible !rounded-2xl !border-[#d4d4d4] !bg-[#eeeeee] dark:!border-surface-700 dark:!bg-surface-900">
+    <Modal
+      open={!!task}
+      // В режиме правки Esc и клик мимо окна не закрывают его: правки не теряются,
+      // выйти — «Отмена» или «Сохранить»
+      onClose={editMode ? ignoreClose : handleClose}
+      hideCloseButton scrollOnOverflow className="!max-w-2xl !overflow-visible !rounded-2xl !border-[#d4d4d4] !bg-[#eeeeee] dark:!border-surface-700 dark:!bg-surface-900">
       <div className="-mx-6 -my-4 relative">
         {/* ─── Custom Header ─── */}
       <div className="mx-2 mt-2 flex items-start justify-between rounded-2xl bg-white px-4 pt-5 pb-4 dark:bg-surface-800">
@@ -205,6 +234,11 @@ function AssignmentDetailModal({
             <>
               {/* Title */}
               <h2 className="text-lg font-semibold text-surface-900 dark:text-surface-50 leading-tight mb-3">
+                {assignment.kind && !isAutoTitle(assignment) && (
+                  <span className="mr-2 align-middle rounded-md bg-primary-50 px-1.5 py-0.5 text-sm font-semibold text-primary-700 dark:bg-primary-500/15 dark:text-primary-300">
+                    {workLabel(assignment.kind, assignment.number)}
+                  </span>
+                )}
                 {assignment.title}
               </h2>
 
@@ -254,7 +288,7 @@ function AssignmentDetailModal({
               label={t('assign.title')}
               value={editTitle}
               onChange={(e) => setEditTitle(e.target.value)}
-              placeholder={t('assign.titleShortPlaceholder')}
+              placeholder={editKind ? autoTitle(editKind, editNumber.trim() !== '' ? Number(editNumber) : null) : t('assign.titleShortPlaceholder')}
             />
             <div className="flex flex-col gap-1">
               <label
@@ -268,12 +302,36 @@ function AssignmentDetailModal({
                 value={editDescription}
                 onChange={(e) => setEditDescription(e.target.value)}
                 placeholder={t('assign.descriptionPlaceholder')}
-                rows={4}
-                className="input resize-none"
+                rows={6}
+                className="input resize-y font-mono text-[13px]"
               />
+              <p className="text-xs text-surface-400">{t('assign.markdownHint')}</p>
             </div>
             <DatePicker label={t('assign.deadline')} value={editDeadline} onChange={setEditDeadline} />
             <PriorityDropdown value={editPriority} onChange={setEditPriority} />
+            <div className={clsx('grid gap-3', editKind ? 'grid-cols-[1fr_7rem]' : 'grid-cols-1')}>
+              <Dropdown
+                label={t('assign.kind')}
+                options={[
+                  { value: '', label: t('assign.kind.task') },
+                  ...WORK_KINDS.map((k) => ({ value: k, label: t(`assign.kind.${k}` as MessageKey) })),
+                ]}
+                value={editKind ?? ''}
+                onChange={(v) => setEditKind((v || null) as WorkKind | null)}
+              />
+              {editKind && (
+                <Input label={t('assign.number')} type="number" min={0} value={editNumber} onChange={(e) => setEditNumber(e.target.value)} placeholder="1" />
+              )}
+            </div>
+            <Input
+              label={t('assign.maxPoints')}
+              type="number"
+              min={0}
+              step="any"
+              value={editMaxPoints}
+              onChange={(e) => setEditMaxPoints(e.target.value)}
+              placeholder={t('assign.maxPointsPlaceholder')}
+            />
             <Input
               label={t('assign.link')}
               type="url"
@@ -353,19 +411,26 @@ function AssignmentDetailModal({
                 {overdue ? t('assign.overdue') : t('assign.deadline')}:{' '}
                 {formatDeadline(assignment.deadline)}
               </span>
-              <span className="text-xs text-surface-400 dark:text-surface-500">
-                ({getRelativeDeadline(assignment.deadline)})
-              </span>
+              {assignment.deadline && (
+                <span className="text-xs text-surface-400 dark:text-surface-500">
+                  ({getRelativeDeadline(assignment.deadline)})
+                </span>
+              )}
             </div>
+
+            {/* Баллы: максимум задания и свой полученный (#165) */}
+            <PointsBlock task={task} />
 
             {/* Description */}
             <div className="rounded-2xl bg-white p-3 shadow-sm dark:bg-surface-800">
               <h3 className="text-sm font-semibold text-surface-900 dark:text-surface-50 mb-2">
                 {t('assign.description')}
               </h3>
-              <p className="text-sm text-surface-600 dark:text-surface-400 leading-relaxed whitespace-pre-wrap">
-                {assignment.description}
-              </p>
+              {assignment.description?.trim() ? (
+                <Markdown text={assignment.description} />
+              ) : (
+                <p className="text-sm text-surface-400">{t('assign.noDescription')}</p>
+              )}
             </div>
 
             {/* External Link */}
@@ -445,6 +510,7 @@ function AssignmentDetailModal({
               <Button
                 variant="primary"
                 size="sm"
+                disabled={!editTitle.trim() && !editKind}
                 onClick={handleSave}
               >
                 {updateAssignment.isPending ? t('common.saving') : t('common.save')}
@@ -522,4 +588,65 @@ function AssignmentDetailModal({
 }
 
 export { AssignmentDetailModal }
+/** Пусто — null, иначе число ≥ 0. */
+function parsePoints(v: string): number | null {
+  const n = Number(v.replace(',', '.'))
+  return v.trim() === '' || !Number.isFinite(n) || n < 0 ? null : n
+}
+
+/** Мой балл за задание: ставится в любой момент, обычно после «Сдал» / «Зачтено». */
+function PointsBlock({ task }: { task: Task }) {
+  const { t } = useT()
+  const updateTask = useUpdateTask()
+  const saved = task.points != null ? String(task.points) : ''
+  const [value, setValue] = useState(saved)
+  const [prev, setPrev] = useState(saved)
+  if (saved !== prev) {
+    // Пришли свежие данные — подтягиваем, не затирая ввод без причины
+    setPrev(saved)
+    setValue(saved)
+  }
+  const max = task.assignment.max_points
+  const points = parsePoints(value)
+  const tooMuch = max != null && points != null && points > max
+  const dirty = (points ?? null) !== (task.points ?? null)
+  const save = () =>
+    updateTask.mutate({ assignmentId: task.assignment.id, data: { state: task.state, points } })
+
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-white p-3 shadow-sm dark:bg-surface-800">
+      <Icon name="chart" size={16} className="text-surface-400" />
+      <span className="text-sm font-medium text-surface-700 dark:text-surface-300">{t('assign.myPoints')}</span>
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (dirty) save()
+        }}
+      >
+        <input
+          type="number"
+          min={0}
+          step="any"
+          inputMode="decimal"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder="—"
+          aria-label={t('assign.myPoints')}
+          className={clsx('input !h-8 !w-20 !px-2 text-center tabular-nums', tooMuch && '!border-warning-500')}
+        />
+        <span className="text-sm text-surface-500 dark:text-surface-400">
+          {max != null ? t('assign.ofMax', { max: String(max) }) : t('assign.noMax')}
+        </span>
+        {dirty && (
+          <Button type="submit" size="sm" variant="primary">
+            {updateTask.isPending ? t('common.saving') : t('common.save')}
+          </Button>
+        )}
+      </form>
+      {tooMuch && <span className="text-xs text-warning-600 dark:text-warning-500">{t('assign.overMax')}</span>}
+    </div>
+  )
+}
+
 export type { AssignmentDetailModalProps }

@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,9 +22,10 @@ from src.core.schemas.assignment import (
     BulkTaskUpdate,
     TaskStatusResponse,
     TaskWithAssignment,
+    auto_title,
 )
 from src.core.schemas.dashboard import TaskProgress
-from src.shared.exceptions import AuthorizationError, NotFoundError
+from src.shared.exceptions import AuthorizationError, NotFoundError, ValidationError
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,18 @@ class AssignmentService:
         self.subject_repo = SubjectRepository(session)
         self.audit_repo = AuditLogRepository(session)
 
+    async def _semester_for(self, group_id: uuid.UUID, deadline: datetime | None) -> int | None:
+        """Семестр группы на дату дедлайна (по МСК), без дедлайна — на сегодня."""
+        from src.core.academic import term_for
+        from src.core.services.schedule import moscow_today
+
+        group = await self.group_repo.get(group_id)
+        if not group:
+            return None
+        day = (deadline + timedelta(hours=3)).date() if deadline else moscow_today()
+        term = term_for(group.code, day)
+        return term.semester if term else None
+
     async def create_assignment(
         self,
         data: AssignmentCreate,
@@ -57,10 +70,12 @@ class AssignmentService:
         subject = await self.subject_repo.get(data.subject_id)
         if not subject:
             raise NotFoundError("Subject not found")
+        # Задание на вариант по подгруппе («… 1 п/г») — к базовому предмету (#170)
+        subject_id = subject.parent_id or subject.id
 
         assignment = await self.assignment_repo.create(
             group_id=data.group_id,
-            subject_id=data.subject_id,
+            subject_id=subject_id,
             title=data.title,
             description=data.description,
             deadline=data.deadline,
@@ -68,6 +83,10 @@ class AssignmentService:
             link=data.link,
             author_id=author_id,
             is_personal=data.is_personal,
+            max_points=data.max_points,
+            kind=data.kind,
+            number=data.number,
+            semester=await self._semester_for(data.group_id, data.deadline),
         )
 
         await self.audit_repo.log(
@@ -150,7 +169,34 @@ class AssignmentService:
                 raise AuthorizationError("Cannot update this assignment")
 
         update_data = data.model_dump(exclude_unset=True)
-        await self.assignment_repo.update(assignment, **update_data)
+        if "title" in update_data and not (update_data["title"] or "").strip():
+            kind = update_data.get("kind", assignment.kind)
+            if not kind:
+                raise ValidationError("Title is required for an assignment without a work type")
+            number = update_data.get("number", assignment.number)
+            update_data["title"] = auto_title(kind, number)
+        elif (
+            "title" not in update_data
+            and ({"kind", "number"} & update_data.keys())
+            and assignment.kind
+            and assignment.title == auto_title(assignment.kind, assignment.number)
+        ):
+            # Название было автоматическим — следует за типом и номером
+            kind = update_data.get("kind", assignment.kind)
+            if kind:
+                update_data["title"] = auto_title(
+                    kind, update_data.get("number", assignment.number)
+                )
+        if "deadline" in update_data:
+            update_data["semester"] = await self._semester_for(
+                assignment.group_id, update_data["deadline"]
+            )
+        # Не через repo.update: тот пропускает None, а здесь null — осознанная очистка
+        # (снять баллы, тип, дедлайн). Обязательные поля схема не даёт обнулить.
+        for key, value in update_data.items():
+            if value is None and key in ("title", "priority", "is_personal"):
+                continue
+            setattr(assignment, key, value)
         await self.session.commit()
 
         return await self.get_assignment(assignment_id)
@@ -281,8 +327,14 @@ class AssignmentService:
         user_id: uuid.UUID,
         assignment_id: uuid.UUID,
         state: TaskState,
+        points: float | None = None,
+        *,
+        set_points: bool = False,
     ) -> TaskStatusResponse:
-        """Update user's task status."""
+        """Update user's task status.
+
+        set_points: менять ли полученный балл (points=None при этом стирает его, #165).
+        """
         assignment = await self.assignment_repo.get(assignment_id)
         if not assignment:
             raise NotFoundError("Assignment not found")
@@ -293,13 +345,18 @@ class AssignmentService:
 
         task = await self.task_repo.get_or_create(student.id, assignment_id)
         task = await self.task_repo.update_state(task, state)
+        if set_points:
+            task.points = points
         await self.session.commit()
+        # updated_at обновляет БД: после UPDATE атрибут истёк, без refresh — MissingGreenlet
+        await self.session.refresh(task)
 
         return TaskStatusResponse(
             id=task.id,
             student_id=task.student_id,
             assignment_id=task.assignment_id,
             state=task.state,
+            points=task.points,
             created_at=task.created_at,
             updated_at=task.updated_at,
         )
@@ -323,6 +380,7 @@ class AssignmentService:
 
             task = await self.task_repo.get_or_create(student.id, item.assignment_id)
             task = await self.task_repo.update_state(task, item.state)
+            await self.session.refresh(task)  # updated_at истёк после UPDATE
             results.append(TaskStatusResponse.model_validate(task))
 
         await self.session.commit()

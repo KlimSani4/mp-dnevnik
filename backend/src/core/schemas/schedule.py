@@ -47,6 +47,8 @@ class SubjectResponse(SubjectBase):
     id: uuid.UUID
     group_id: uuid.UUID | None
     is_custom: bool
+    # Вариант по подгруппе → базовый предмет (#170); в выборе предмета не показываем
+    parent_id: uuid.UUID | None = None
 
 
 class ScheduleEntryBase(BaseModel):

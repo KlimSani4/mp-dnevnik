@@ -93,6 +93,8 @@ export function useGroupSubjects(code?: string) {
     queryFn: () => api.groups.getSubjects(code!),
     enabled: !!code,
     staleTime: 1000 * 60 * 10,
+    // Варианты по подгруппам («… 1 п/г») не предлагаем: задания живут у базового (#170)
+    select: (subjects) => subjects.filter((s) => !s.parent_id),
   })
 }
 
@@ -211,6 +213,7 @@ export function useUpdateSubjectRequirements() {
       }),
     onSuccess: (_data, { code }) => {
       queryClient.invalidateQueries({ queryKey: ['groups', code] })
+      queryClient.invalidateQueries({ queryKey: ['subjects'] })
     },
   })
 }

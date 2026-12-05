@@ -14,7 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 if TYPE_CHECKING:
     from redis.asyncio import Redis as _Redis
 
-from src.core.models.schedule import OverrideScope, OverrideType, ScheduleOverride
+from src.core.academic import AcademicTerm, term_for
+from src.core.models.schedule import OverrideScope, OverrideType, ScheduleOverride, Subject
 from src.core.repositories.group import GroupRepository, StudentRepository
 from src.core.repositories.schedule import (
     ScheduleEntryRepository,
@@ -28,12 +29,46 @@ from src.core.schemas.schedule import (
     SubjectResponse,
 )
 from src.core.session import has_session_marker, normalize_session_item
-from src.integrations.rasp_parser import fetch_group_schedule
+from src.core.subgroups import split_subgroup
+from src.integrations.rasp_parser import fetch_group_schedule, fetch_session_schedule
 from src.shared.exceptions import AuthorizationError, NotFoundError
 
 logger = logging.getLogger(__name__)
 
 SCHEDULE_CACHE_TTL = 3600  # 1 hour
+
+
+def moscow_today() -> date:
+    from datetime import UTC, datetime, timedelta
+
+    return (datetime.now(UTC) + timedelta(hours=3)).date()
+
+
+def mark_semester(subject: Subject, term: AcademicTerm | None) -> None:
+    """Запомнить, что предмет идёт в этом семестре (#165): история для фильтров."""
+    if term is None:
+        return
+    if subject.first_semester is None or term.semester < subject.first_semester:
+        subject.first_semester = term.semester
+    if subject.last_semester is None or term.semester > subject.last_semester:
+        subject.last_semester = term.semester
+
+
+# Хвост периода в расписании иногда заходит на первые дни следующего семестра
+# (сессия, «по 03.02»): последнюю дату сдвигаем, чтобы не цеплять его (#170).
+PERIOD_TAIL = timedelta(days=14)
+
+
+def lesson_terms(
+    group_code: str, date_from: date | None, date_to: date | None
+) -> list[AcademicTerm | None]:
+    """Семестры, в которые идёт пара: по её периоду, а не по дню импорта (#170)."""
+    if date_from is None and date_to is None:
+        return [term_for(group_code, moscow_today())]
+    start = date_from or date_to
+    assert start is not None
+    end = max(start, (date_to or start) - PERIOD_TAIL)
+    return [term_for(group_code, start), term_for(group_code, end)]
 
 
 class ScheduleService:
@@ -47,6 +82,8 @@ class ScheduleService:
         self.subject_repo = SubjectRepository(session)
         self.entry_repo = ScheduleEntryRepository(session)
         self.override_repo = ScheduleOverrideRepository(session)
+        # Вариант по подгруппе → базовый предмет, чтобы отмечать семестр и у него
+        self._parents: dict[uuid.UUID, Subject] = {}
 
     async def get_day_schedule(
         self,
@@ -223,6 +260,31 @@ class ScheduleService:
             {"key": f"schedule-import:{group_id}"},
         )
 
+    async def _subject_for(self, name: str, short_name: str | None, group_id: uuid.UUID) -> Subject:
+        """Предмет пары. Вариант по подгруппе («… 1 п/г») привязывается к базовому:
+        в «Предметах» он один, в расписании остаётся вариант (#170)."""
+        subject = await self.subject_repo.get_or_create(
+            name=name, short_name=short_name, group_id=group_id
+        )
+        base, sub = split_subgroup(name)
+        if sub is None or subject.id in self._parents:
+            return subject
+        parent: Subject | None
+        if subject.parent_id is None:
+            parent = await self.subject_repo.get_or_create(name=base, group_id=group_id)
+            subject.parent_id = parent.id
+        else:
+            parent = await self.session.get(Subject, subject.parent_id)
+        if parent is not None:
+            self._parents[subject.id] = parent
+        return subject
+
+    def _mark(self, subject: Subject, term: AcademicTerm | None) -> None:
+        mark_semester(subject, term)
+        parent = self._parents.get(subject.id)
+        if parent is not None:
+            mark_semester(parent, term)
+
     async def import_schedule(
         self,
         group_code: str,
@@ -285,11 +347,9 @@ class ScheduleService:
 
         count = 0
         for i, item in enumerate(parsed):
-            subject = await self.subject_repo.get_or_create(
-                name=item["subject"],
-                short_name=item.get("short_name"),
-                group_id=group.id,
-            )
+            subject = await self._subject_for(item["subject"], item.get("short_name"), group.id)
+            for term in lesson_terms(group.code, item["date_from"], item["date_to"]):
+                self._mark(subject, term)
             fields: dict[str, Any] = {
                 "subject_id": subject.id,
                 "start_time": item["start"],
@@ -376,11 +436,8 @@ class ScheduleService:
                 skipped += 1
                 continue
 
-            subject = await self.subject_repo.get_or_create(
-                name=item["subject"],
-                short_name=item["short_name"],
-                group_id=group.id,
-            )
+            subject = await self._subject_for(item["subject"], item["short_name"], group.id)
+            self._mark(subject, term_for(group.code, item["date"]))
 
             key = (item["date"], item["pair_number"], item["subject"], item["lesson_type"])
             seen_keys.add(key)
@@ -434,6 +491,29 @@ class ScheduleService:
         )
 
         return count
+
+    async def sync_session_schedule(self, group_code: str) -> int | None:
+        """Подтянуть расписание сессии с rasp.dmami.ru и сохранить его.
+
+        Возвращает число сохранённых записей, а если сайт ничего не отдал (нет сессии,
+        группа не найдена, ответ не удалось разобрать) — None. В этом случае уже
+        сохранённая сессия остаётся как есть: пустой список в `import_session_schedule`
+        удалил бы все её записи.
+        """
+        items = await fetch_session_schedule(group_code)
+        if not items:
+            logger.info("No session schedule on rasp", extra={"group_code": group_code})
+            return None
+
+        # Ни одной пригодной записи — тоже «не нашлось»: не трогаем сохранённое
+        if not any(normalize_session_item(item) for item in items):
+            logger.warning(
+                "Session schedule has no usable lessons",
+                extra={"group_code": group_code, "items": len(items)},
+            )
+            return None
+
+        return await self.import_session_schedule(group_code, items)
 
     async def create_override(
         self,

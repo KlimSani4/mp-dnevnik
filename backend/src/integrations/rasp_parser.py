@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import re
-from datetime import time
+from datetime import date, time
 from typing import Any
 
 import httpx
@@ -101,6 +101,33 @@ class RaspParser:
 
         Returns list of schedule entries ready for import.
         """
+        data = await self._request(group_code, session=0, max_retries=max_retries)
+        return self._parse_response(data)
+
+    async def fetch_session_schedule(
+        self,
+        group_code: str,
+        *,
+        max_retries: int = 3,
+    ) -> list[dict[str, Any]] | None:
+        """
+        Fetch exam session schedule (rasp.dmami.ru/session).
+
+        Returns items ready for ScheduleService.import_session_schedule, or None when
+        the site has no session schedule for the group (nothing found, unexpected
+        response). None means "do not touch what is already stored".
+        """
+        data = await self._request(group_code, session=1, max_retries=max_retries)
+        return self._parse_session_response(data, group_code)
+
+    async def _request(
+        self,
+        group_code: str,
+        *,
+        session: int,
+        max_retries: int,
+    ) -> dict[str, Any]:
+        """GET /site/group with retries and the circuit breaker."""
         if not _circuit_breaker.can_proceed():
             raise ExternalServiceError("Schedule service temporarily unavailable")
 
@@ -108,9 +135,9 @@ class RaspParser:
 
         for attempt in range(max_retries):
             try:
-                response = await self._fetch_with_retry(group_code)
+                data = await self._fetch_with_retry(group_code, session)
                 _circuit_breaker.record_success()
-                return self._parse_response(response)
+                return data
 
             except httpx.TimeoutException as e:
                 last_error = e
@@ -143,13 +170,13 @@ class RaspParser:
 
         raise ExternalServiceError(f"Failed to fetch schedule: {last_error}")
 
-    async def _fetch_with_retry(self, group_code: str) -> dict[str, Any]:
+    async def _fetch_with_retry(self, group_code: str, session: int = 0) -> dict[str, Any]:
         """Fetch schedule data from API."""
         response = await self.client.get(
             RASP_URL,
             params={
                 "group": group_code,
-                "session": "0",
+                "session": str(session),
             },
         )
         response.raise_for_status()
@@ -192,6 +219,89 @@ class RaspParser:
                         entries.append(entry)
 
         return entries
+
+    def _parse_session_response(
+        self,
+        data: dict[str, Any],
+        group_code: str = "",
+    ) -> list[dict[str, Any]] | None:
+        """Parse /site/group?session=1: grid[ГГГГ-ММ-ДД][номер пары] -> list of lessons.
+
+        У занятий сессии нет времени, только номер пары: время берётся по сетке пар.
+        Возвращает None, если разобрать нечего (пустой ответ, не сессия, ни одной записи).
+        """
+        grid = data.get("grid")
+        if not isinstance(grid, dict) or data.get("isSession") is not True:
+            return None
+
+        items: list[dict[str, Any]] = []
+        seen: set[tuple[str, int, str, str]] = set()
+
+        for day_key, day_data in grid.items():
+            if not isinstance(day_data, dict):
+                continue
+            try:
+                day = date.fromisoformat(str(day_key))
+            except ValueError:
+                continue
+
+            for pair_str, lessons in day_data.items():
+                try:
+                    pair_number = int(pair_str)
+                except ValueError:
+                    continue
+                if not isinstance(lessons, list):
+                    continue
+
+                for lesson in lessons:
+                    item = self._parse_session_lesson(day, pair_number, lesson)
+                    if item is None:
+                        continue
+                    # Импорт различает записи по (дата, пара, предмет, тип): дубль схлопываем здесь
+                    key = (item["date"], pair_number, item["subject"], item["lesson_type"] or "")
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    items.append(item)
+
+        if not items:
+            logger.warning("Session schedule has no lessons", extra={"group": group_code})
+            return None
+
+        items.sort(key=lambda i: (i["date"], i["pair_number"], i["subject"]))
+        return items
+
+    def _parse_session_lesson(
+        self,
+        day: date,
+        pair_number: int,
+        lesson: Any,
+    ) -> dict[str, Any] | None:
+        """One session lesson -> item for import_session_schedule."""
+        if not isinstance(lesson, dict):
+            return None
+
+        subject = str(lesson.get("sbj") or "").strip()
+        if not subject:
+            return None
+
+        start_time, end_time = self._get_default_times(pair_number)
+        short_rooms = lesson.get("shortRooms")
+        room = str(short_rooms[0]).strip() if isinstance(short_rooms, list) and short_rooms else ""
+        location = str(lesson.get("location") or "").strip()
+
+        return {
+            "subject": subject,
+            "date": day.isoformat(),
+            "pair_number": pair_number,
+            "start_time": start_time.strftime("%H:%M"),
+            "end_time": end_time.strftime("%H:%M"),
+            "lesson_type": str(lesson.get("type") or "").strip() or None,
+            "teacher": str(lesson.get("teacher") or "").strip() or None,
+            "location": location or None,
+            "room": room or None,
+            "external_link": lesson.get("e_link") or None,
+        }
 
     def _parse_lesson(
         self,
@@ -290,5 +400,14 @@ async def fetch_group_schedule(group_code: str) -> list[dict[str, Any]]:
     parser = RaspParser()
     try:
         return await parser.fetch_schedule(group_code)
+    finally:
+        await parser.close()
+
+
+async def fetch_session_schedule(group_code: str) -> list[dict[str, Any]] | None:
+    """Fetch the exam session schedule for a group; None if the site has none."""
+    parser = RaspParser()
+    try:
+        return await parser.fetch_session_schedule(group_code)
     finally:
         await parser.close()

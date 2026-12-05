@@ -48,6 +48,7 @@ import type {
   MyTeacherApplication,
   TeacherApplicationCreate,
   Moderator,
+  Teacher,
   AuditEntry,
   GroupOverview,
   QueueCreateRequest,
@@ -55,6 +56,9 @@ import type {
   QueueLessonOption,
   QueueResult,
   QueueSummary,
+  SubjectDetail,
+  SubjectList,
+  SubjectMaterialInput,
 } from '../types'
 
 export function createAuthApi(client: ApiClient) {
@@ -283,6 +287,12 @@ export function createModerationApi(client: ApiClient) {
     rejectTeacher(id: string) {
       return client.post<TeacherApplication>(`/moderation/teacher-applications/${id}/reject`)
     },
+    getTeachers() {
+      return client.get<Teacher[]>('/moderation/teachers')
+    },
+    revokeTeacher(userId: string) {
+      return client.delete<void>(`/moderation/teachers/${userId}`)
+    },
     getModerators() {
       return client.get<Moderator[]>('/moderation/moderators')
     },
@@ -354,6 +364,45 @@ export function createQueuesApi(client: ApiClient) {
     },
     respondSwap(swapId: string, accept: boolean) {
       return client.post<QueueDetail>(`/queues/swaps/${swapId}/${accept ? 'accept' : 'decline'}`)
+    },
+  }
+}
+
+/** Раздел «Предметы» (#165) */
+export function createSubjectsApi(client: ApiClient) {
+  const s = (semester: number | null | undefined) => (semester ? { semester: String(semester) } : undefined)
+  return {
+    list(group: string, semester: number | 'all' | null) {
+      const params: Record<string, string> = { group }
+      if (semester === 'all') params.all = 'true'
+      else if (semester) params.semester = String(semester)
+      return client.get<SubjectList>('/subjects', params)
+    },
+    get(id: string, semester?: number | null) {
+      return client.get<SubjectDetail>(`/subjects/${id}`, s(semester))
+    },
+    setGradesUrl(id: string, url: string | null, semester?: number | null) {
+      return client.put<SubjectDetail>(`/subjects/${id}/grades-url${semester ? `?semester=${semester}` : ''}`, { url })
+    },
+    addTags(id: string, tags: string[], semester?: number | null) {
+      return client.post<SubjectDetail>(`/subjects/${id}/tags${semester ? `?semester=${semester}` : ''}`, { tags })
+    },
+    removeTag(id: string, key: string, semester?: number | null) {
+      return client.delete<SubjectDetail>(
+        `/subjects/${id}/tags/${encodeURIComponent(key)}${semester ? `?semester=${semester}` : ''}`,
+      )
+    },
+    addMaterial(id: string, data: SubjectMaterialInput) {
+      return client.post<SubjectDetail>(`/subjects/${id}/materials`, data)
+    },
+    updateMaterial(materialId: string, data: Partial<SubjectMaterialInput>) {
+      return client.patch<SubjectDetail>(`/subjects/materials/${materialId}`, data)
+    },
+    deleteMaterial(materialId: string) {
+      return client.delete<SubjectDetail>(`/subjects/materials/${materialId}`)
+    },
+    approveMaterial(materialId: string) {
+      return client.post<SubjectDetail>(`/subjects/materials/${materialId}/approve`)
     },
   }
 }
