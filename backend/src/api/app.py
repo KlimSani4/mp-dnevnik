@@ -103,11 +103,11 @@ async def lifespan(_app: FastAPI) -> Any:
     except Exception as e:
         logger.warning(f"Redis connection failed: {e}")
 
-    # Start Telegram bot polling
+    # handle_signals=False: иначе aiogram забирает SIGTERM у uvicorn и процесс не завершается
     bot = create_bot()
     if bot:
         dp = create_dispatcher()
-        _bot_task = asyncio.create_task(dp.start_polling(bot))
+        _bot_task = asyncio.create_task(dp.start_polling(bot, handle_signals=False))
         logger.info("Telegram bot started")
 
     # Start scheduler
