@@ -102,22 +102,29 @@ async def telegram_notify(
         )
         bot = await get_bot()
         if defer:
+            from src.core.services import notify_prefs as np
             from src.gateways.telegram.delivery import deliver, group_spans
 
             user = await session.get(User, user_id)
-            student = (
-                await session.execute(select(Student).where(Student.user_id == user_id))
-            ).scalar_one_or_none()
+            prefs = dict(user.settings or {}) if user else None
             now = datetime.now(tz=MOSCOW_TZ)
-            spans = await group_spans(session, student.group_id, now.date()) if student else []
+            if np.in_quiet_hours(prefs, now):
+                # Запись могут закрыть до утра, поэтому не откладываем, а шлём без звука
+                await bot.send_message(
+                    int(identity.external_id),
+                    text,
+                    parse_mode="HTML",
+                    reply_markup=markup,
+                    disable_notification=True,
+                )
+                return
+            # Человек может быть в нескольких группах: пары считаем по всем
+            group_ids = await session.scalars(
+                select(Student.group_id).where(Student.user_id == user_id)
+            )
+            spans = [s for g in group_ids for s in await group_spans(session, g, now.date())]
             await deliver(
-                bot,
-                int(identity.external_id),
-                text,
-                markup,
-                settings=dict(user.settings or {}) if user else None,
-                spans=spans,
-                now=now,
+                bot, int(identity.external_id), text, markup, settings=prefs, spans=spans, now=now
             )
             return
         await bot.send_message(

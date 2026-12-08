@@ -503,3 +503,29 @@ async def test_open_and_turn_notifications(world: World) -> None:
     w.sent.clear()
     await w.run("mark", qid, q.entries[0].id, "passed", w.users["head"])
     assert [by[uid] for uid, _, _ in w.sent] == ["boris", "vera"]
+
+
+@pytest.mark.parametrize(("quiet", "silent"), [("off", None), ("all", True)])
+async def test_open_notification_two_groups_and_quiet(
+    world: World, monkeypatch: pytest.MonkeyPatch, quiet: str, silent: bool | None
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from src.core.models.user import Identity
+    from src.core.services import notify_prefs as np
+    from src.core.services.queue import telegram_notify
+    from src.gateways.telegram import bot as tg_bot
+
+    fake = AsyncMock()
+    monkeypatch.setattr(tg_bot, "get_bot", AsyncMock(return_value=fake))
+    monkeypatch.setattr(np, "in_quiet_hours", lambda *_: quiet == "all")
+    uid = world.users["anna"].id
+    async with world.maker() as s:
+        other = Group(code="231-329", name="231-329", owner_id=uid)
+        s.add_all([other, Identity(user_id=uid, provider="telegram", external_id="77")])
+        await s.flush()
+        s.add(Student(user_id=uid, group_id=other.id, role=StudentRole.STUDENT, verified=True))
+        await s.commit()
+        await telegram_notify(s, uid, "Открыта очередь", [("Записаться", "q")], defer=True)
+    fake.send_message.assert_awaited_once()
+    assert fake.send_message.await_args.kwargs.get("disable_notification") is silent
