@@ -4,6 +4,7 @@ flowchart LR
     subgraph CLIENTS["Клиенты"]
         BROWSER["🖥 Браузер"]
         TGAPP["📱 Telegram-клиент"]
+        VKAPP["📱 VK-клиент"]
     end
 
     %% ── Периметр ──
@@ -32,8 +33,9 @@ flowchart LR
             MODELS["models<br/>SQLAlchemy 2 async"]
         end
         subgraph GW["Шлюзы · gateways"]
-            BOT["Telegram-бот<br/>aiogram 3, polling<br/>handlers: start, schedule,<br/>queue, settings, guide"]
-            NOTIFIER["notifier<br/>отправка уведомлений"]
+            BOT["Telegram-бот<br/>aiogram 3, long polling<br/>handlers: start, schedule,<br/>queue, settings, guide"]
+            VKBOT["VK-бот<br/>Bots Long Poll API<br/>те же сценарии: вход, расписание,<br/>очереди, настройки, гид"]
+            NOTIFIER["notifier<br/>отправка уведомлений<br/>в Telegram и VK"]
             SCHED["APScheduler<br/>напоминания о парах, дайджест 20:00,<br/>утреннее расписание 7:30, дедлайны,<br/>синхронизация расписаний"]
             VKAUTH["VK ID-авторизация<br/>POST /auth/vk<br/>code + PKCE → токен → профиль"]
         end
@@ -47,6 +49,7 @@ flowchart LR
     %% ── Внешние сервисы ──
     subgraph EXT["Внешние сервисы"]
         TGAPI["Telegram Bot API"]
+        VKAPI["VK API<br/>api.vk.com, сообщения сообщества"]
         VKID["VK ID<br/>id.vk.ru, OAuth 2.1"]
         RASP["Расписание Политеха<br/>rasp.dmami.ru"]
     end
@@ -55,6 +58,7 @@ flowchart LR
     BROWSER -->|HTTPS| CF
     TGAPP -->|Mini App, HTTPS| CF
     TGAPP <-->|сообщения| TGAPI
+    VKAPP <-->|сообщения| VKAPI
     CF --> ING --> NGINX
     NGINX -->|отдаёт| DESKTOP & MINIAPP
     DESKTOP & MINIAPP --> SHARED
@@ -75,11 +79,14 @@ flowchart LR
     SCHED --> SERVICES
     SCHED --> NOTIFIER
     NOTIFIER -->|sendMessage| TGAPI
+    NOTIFIER -->|messages.send| VKAPI
+    VKBOT -->|long poll| VKAPI
+    VKBOT --> SERVICES
 
     %% ── Стили ──
     classDef ext fill:#f4f4f5,stroke:#71717a,color:#27272a
     classDef store fill:#eef2ff,stroke:#4f46e5,color:#1e1b4b
     classDef edge fill:#fff7ed,stroke:#ea580c,color:#431407
-    class TGAPI,VKID,RASP ext
+    class TGAPI,VKAPI,VKID,RASP ext
     class PG,REDIS store
     class CF,ING edge

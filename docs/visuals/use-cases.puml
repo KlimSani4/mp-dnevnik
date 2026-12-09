@@ -29,6 +29,7 @@ Student <|-- Teacher
 rectangle "Nexora" {
   usecase "Войти" as Login
   usecase "через Telegram-бота\n(с подтверждением)" as LoginTG
+  usecase "через бота VK\n(с подтверждением)" as LoginVKBot
   usecase "через VK ID" as LoginVK
   usecase "в Telegram Mini App" as LoginMini
   usecase "Дать согласие\nна обработку данных" as Consent
@@ -39,7 +40,7 @@ rectangle "Nexora" {
   usecase "Вести задания:\nсоздать, отметить, проголосовать" as Tasks
   usecase "Смотреть предметы и прогресс,\nпредложить материал" as Subjects
   usecase "Участвовать в очереди:\nзаписаться, пропустить,\nобменяться, выйти" as QueueJoin
-  usecase "Получать уведомления\nв Telegram" as Notify
+  usecase "Получать уведомления\nв Telegram и VK" as Notify
   usecase "Написать в поддержку,\nподать заявку преподавателя" as Support
 
   usecase "Вести очередь: открыть, начать,\nотметить сдачу, закрыть, удалить" as QueueHost
@@ -56,7 +57,7 @@ rectangle "Nexora" {
 ' ── Системные и внешние акторы ──
 actor "Планировщик" as Scheduler <<система>>
 actor "Telegram" as TG <<внешняя система>>
-actor "VK ID" as VK <<внешняя система>>
+actor "VK\n(VK ID, VK API)" as VK <<внешняя система>>
 actor "rasp.dmami.ru" as Rasp <<внешняя система>>
 
 ' ── Пользователи → варианты ──
@@ -82,6 +83,7 @@ Moderator --> Audit
 ' ── Вход ──
 LoginTG -up-|> Login
 LoginVK -up-|> Login
+LoginVKBot -up-|> Login
 LoginMini -up-|> Login
 Login ..> Consent : <<include>>
 
@@ -98,5 +100,7 @@ LoginTG --> TG
 LoginMini --> TG
 Notify --> TG
 LoginVK --> VK
+LoginVKBot --> VK
+Notify --> VK
 Sync --> Rasp
 @enduml
