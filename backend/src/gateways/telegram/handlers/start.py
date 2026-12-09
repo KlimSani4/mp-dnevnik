@@ -3,12 +3,11 @@
 import logging
 import re
 
-import httpx
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
-from aiogram.types import InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from src.core.services.auth import AuthService
+from src.core.services.auth import AuthService, BotLoginError, complete_bot_login
 from src.gateways.telegram import rich
 from src.gateways.telegram.deps import get_session
 from src.gateways.telegram.handlers.notify import wizard_button
@@ -49,8 +48,46 @@ MENU: list[tuple[str, str]] = [("start", "группа, уведомления, 
 # Auth tokens are URL-safe base64 strings (no special chars except - and _)
 _AUTH_TOKEN_RE = re.compile(r"^[A-Za-z0-9_\-]{16,}$")
 
-# Internal base URL — same process, loopback call
-_INTERNAL_BASE = "http://127.0.0.1:8000/api/v1/internal"
+
+@router.callback_query(F.data.startswith("auth:ok:"))
+async def cb_auth_confirm(callback: CallbackQuery) -> None:
+    """Пользователь подтвердил вход на сайт — отдаём сайту токены его аккаунта."""
+    tg_user = callback.from_user
+    token = (callback.data or "")[len("auth:ok:") :]
+    if not _AUTH_TOKEN_RE.match(token):
+        await callback.answer()
+        return
+    try:
+        async with get_session() as session:
+            await complete_bot_login(
+                session,
+                token,
+                telegram_id=str(tg_user.id),
+                username=tg_user.username,
+                first_name=tg_user.first_name,
+                last_name=tg_user.last_name,
+            )
+        text = (
+            f"Привет, {esc(tg_user.first_name or '')}!\n\n"
+            "Вход подтверждён. Вернитесь на сайт — страница обновится автоматически."
+        )
+    except BotLoginError:
+        text = "Ссылка для входа устарела или уже использована. Запросите новую на сайте."
+    except Exception:
+        logger.exception("Bot auth confirm failed")
+        text = "Произошла ошибка при авторизации. Попробуйте позже."
+    await callback.answer()
+    if callback.message:
+        await callback.message.edit_text(text, parse_mode="HTML")  # type: ignore[union-attr]
+
+
+@router.callback_query(F.data == "auth:no")
+async def cb_auth_decline(callback: CallbackQuery) -> None:
+    await callback.answer()
+    if callback.message:
+        await callback.message.edit_text(  # type: ignore[union-attr]
+            "Вход отменён. Никто не получил доступ к аккаунту."
+        )
 
 
 @router.message(CommandStart())
@@ -69,37 +106,24 @@ async def cmd_start(message: Message) -> None:
     invite = token_arg[len("join_") :] if token_arg.startswith("join_") else None
 
     if token_arg and not invite and _AUTH_TOKEN_RE.match(token_arg):
-        # Bot-based auth flow
-        try:
-            async with httpx.AsyncClient(timeout=10) as http:
-                resp = await http.post(
-                    f"{_INTERNAL_BASE}/auth/complete",
-                    json={
-                        "token": token_arg,
-                        "telegram_id": str(tg_user.id),
-                        "username": tg_user.username,
-                        "first_name": tg_user.first_name,
-                        "last_name": tg_user.last_name,
-                    },
-                )
-            if resp.status_code == 200:
-                await message.answer(
-                    f"Привет, {tg_user.first_name}!\n\n"
-                    "Авторизация прошла успешно. Вернитесь на сайт — страница обновится автоматически.",
-                    parse_mode="HTML",
-                )
-            elif resp.status_code == 404:
-                await message.answer(
-                    "Ссылка для входа устарела или уже использована. Запросите новую на сайте."
-                )
-            else:
-                logger.warning(
-                    "Internal auth/complete returned %s: %s", resp.status_code, resp.text
-                )
-                await message.answer("Не удалось завершить авторизацию. Попробуйте ещё раз.")
-        except Exception as e:
-            logger.exception("Bot auth complete failed: %s", e)
-            await message.answer("Произошла ошибка при авторизации. Попробуйте позже.")
+        # Вход на сайт через бота. Сначала спрашиваем: ссылку мог прислать кто угодно,
+        # и без подтверждения он получил бы вход в аккаунт того, кто её открыл.
+        await message.answer(
+            "🔐 <b>Вход на сайт Nexora</b>\n\n"
+            f"Подтвердите, только если <b>вы сами</b> сейчас входите на {SITE_URL}.\n"
+            "Если ссылку прислал кто-то другой — не нажимайте: он получит доступ к вашему аккаунту.",
+            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(
+                            text="✅ Да, это я вхожу", callback_data=f"auth:ok:{token_arg}"
+                        )
+                    ],
+                    [InlineKeyboardButton(text="✖️ Это не я", callback_data="auth:no")],
+                ]
+            ),
+        )
         return
 
     # Regular /start — register/greet

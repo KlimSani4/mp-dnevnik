@@ -354,3 +354,51 @@ class AuthService:
             user_agent=user_agent,
         )
         await self.session.commit()
+
+
+class BotLoginError(Exception):
+    """Токен входа через бота не найден, истёк или уже использован."""
+
+
+async def complete_bot_login(
+    session: AsyncSession,
+    token: str,
+    *,
+    telegram_id: str,
+    username: str | None = None,
+    first_name: str | None = None,
+    last_name: str | None = None,
+) -> None:
+    """Завершить вход на сайт через бота: сайт заберёт токены по /auth/telegram/poll.
+
+    Вызывается только из бота после подтверждения пользователем: telegram_id здесь —
+    from_user апдейта Telegram, а не что-то из запроса. Публичного HTTP-входа нет.
+    """
+    import json
+
+    from src.shared.redis import get_redis
+
+    redis = await get_redis()
+    key = f"auth_token:{token}"
+    raw = await redis.get(key)
+    if raw is None or json.loads(raw).get("status") != "pending":
+        raise BotLoginError(token)
+
+    service = AuthService(session)
+    user = await service.register_from_bot(
+        telegram_id=telegram_id, username=username, first_name=first_name, last_name=last_name
+    )
+    await session.commit()
+    tokens = service._create_tokens(user)
+
+    ttl = await redis.ttl(key)
+    completed = json.dumps(
+        {
+            "status": "complete",
+            "access_token": tokens.access_token,
+            "refresh_token": tokens.refresh_token,
+            "token_type": tokens.token_type,
+        }
+    )
+    # Только если токен всё ещё ждёт: два нажатия не выдадут вход дважды
+    await redis.set(key, completed, ex=max(ttl, 1), xx=True)

@@ -25,6 +25,8 @@ DEFAULTS: dict[NotificationType, bool] = {
     NotificationType.VOTE: False,
     NotificationType.DIGEST: False,
     NotificationType.CLASS_REMINDER: False,
+    # Новости очереди группы («открыта», «началась»); о своём месте пишем всегда
+    NotificationType.QUEUE: True,
 }
 
 SETTINGS_KEY = "notify"
@@ -73,12 +75,6 @@ def quiet(settings: Mapping[str, Any] | None) -> str:
 def breaks_only(settings: Mapping[str, Any] | None) -> bool:
     """Во время пары уведомления ждут перемены. По умолчанию выключено."""
     return bool(_notify(settings).get("breaks"))
-
-
-def queue_open(settings: Mapping[str, Any] | None) -> bool:
-    """Сообщать, что в группе открыли очередь на сдачу. По умолчанию включено."""
-    value = _notify(settings).get("queue_open")
-    return True if value is None else bool(value)
 
 
 def muted_assignments(settings: Mapping[str, Any] | None) -> set[str]:

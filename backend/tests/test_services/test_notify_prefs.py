@@ -13,8 +13,8 @@ MSK = timezone(timedelta(hours=3))
 
 
 def test_quiet_by_default() -> None:
-    """Без явных настроек — только дедлайны и изменения расписания."""
-    assert {t for t in T if np.is_enabled({}, t)} == {T.DEADLINE, T.SCHEDULE_CHANGE}
+    """Без явных настроек — только дедлайны, изменения расписания и новости очереди."""
+    assert {t for t in T if np.is_enabled({}, t)} == {T.DEADLINE, T.SCHEDULE_CHANGE, T.QUEUE}
 
 
 def test_explicit_preference_wins() -> None:
@@ -103,7 +103,7 @@ def test_morning_text_unchanged() -> None:
 
 def test_breaks_queue_and_muted_defaults() -> None:
     assert np.breaks_only({}) is False
-    assert np.queue_open({}) is True
+    assert np.is_enabled({}, T.QUEUE) is True
     assert np.muted_assignments({}) == set()
-    s = {"notify": {"breaks": True, "queue_open": False, "muted": ["ab"]}}
-    assert np.breaks_only(s) and not np.queue_open(s) and np.muted_assignments(s) == {"ab"}
+    s = {"notify": {"breaks": True, "muted": ["ab"]}}
+    assert np.breaks_only(s) and np.muted_assignments(s) == {"ab"}

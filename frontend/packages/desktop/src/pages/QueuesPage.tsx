@@ -18,6 +18,8 @@ import {
   useOpenQueue,
   useQueue,
   useQueueAction,
+  useDeleteQueue,
+  useDeleteStaleQueues,
   useQueueLessons,
 } from '@nexora/shared'
 import type {
@@ -72,6 +74,10 @@ function hhmm(time: string | null): string {
   return time ? time.slice(0, 5) : ''
 }
 
+function isStale(q: QueueSummary): boolean {
+  return q.status === 'closed' || q.lesson_date < todayIso()
+}
+
 function todayIso(): string {
   return format(new Date(), 'yyyy-MM-dd')
 }
@@ -89,6 +95,10 @@ export function QueuesPage() {
   // Открывать очередь может староста, заместитель, помощник или модератор платформы
   const canHost =
     !!user?.is_moderator || (!!membership?.verified && membership.role !== 'student')
+
+  const cleanup = useDeleteStaleQueues()
+  // Прошедшие: закрытые и незакрытые с прошлых дней — их ведущий убирает одной кнопкой
+  const stale = queues.filter(isStale).length
 
   // На широком экране сразу показываем первую активную очередь
   useEffect(() => {
@@ -116,9 +126,28 @@ export function QueuesPage() {
       <div className="flex items-start justify-between gap-4 mb-6">
         <PageTitle />
         {canHost && (
-          <Button size="sm" onClick={() => setOpening(true)} icon={<span aria-hidden>＋</span>}>
-            {t('queue.open')}
-          </Button>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {groupCode && stale > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={cleanup.isPending}
+                onClick={() =>
+                  cleanup.mutate(groupCode, {
+                    onSuccess: () => {
+                      if (id && queues.some((q) => q.id === id && isStale(q))) navigate('/queues', { replace: true })
+                    },
+                  })
+                }
+                title={t('queue.cleanupHint')}
+              >
+                🧹 {t('queue.cleanup', { n: stale })}
+              </Button>
+            )}
+            <Button size="sm" onClick={() => setOpening(true)} icon={<span aria-hidden>＋</span>}>
+              {t('queue.open')}
+            </Button>
+          </div>
         )}
       </div>
 
@@ -229,10 +258,21 @@ function QueueView({ id, onBack }: { id: string; onBack: () => void }) {
   const { t } = useT()
   const query = useQueue(id)
   const action = useQueueAction(id)
+  const remove = useDeleteQueue()
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const errorText = useErrorText()
   const q = query.data
 
-  useEffect(() => action.reset(), [id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    action.reset()
+    setConfirmDelete(false)
+  }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Очередь удалили (здесь, в боте или другой староста) — к списку
+  const gone = query.error instanceof ApiClientError && query.error.status === 404
+  useEffect(() => {
+    if (gone) onBack()
+  }, [gone]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (query.isLoading) return <Skeleton className="h-96 rounded-xl" />
   if (!q) {
@@ -266,6 +306,26 @@ function QueueView({ id, onBack }: { id: string; onBack: () => void }) {
           </div>
           <StatusPill status={q.status} />
         </div>
+
+        {q.is_host && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {confirmDelete ? (
+              <>
+                <span className="text-sm text-surface-600 dark:text-surface-300">
+                  {active && q.waiting > 0 ? t('queue.deleteAskActive', { n: q.waiting }) : t('queue.deleteAsk')}
+                </span>
+                <Button size="sm" variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(q.id, { onSuccess: onBack })}>
+                  {t('queue.deleteYes')}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>{t('groupLeave.cancel')}</Button>
+              </>
+            ) : (
+              <button type="button" onClick={() => setConfirmDelete(true)} className="text-xs text-surface-400 hover:text-danger-600">
+                🗑 {t('queue.delete')}
+              </button>
+            )}
+          </div>
+        )}
 
         {q.is_host && active && (
           <div className="mt-4 flex flex-wrap gap-2 border-t border-surface-100 pt-4 dark:border-surface-700">

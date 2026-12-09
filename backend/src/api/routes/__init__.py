@@ -6,7 +6,6 @@ from src.api.routes import (
     dashboard,
     groups,
     health,
-    internal,
     moderation,
     notifications,
     queues,
@@ -31,7 +30,6 @@ __all__ = [
     "notifications",
     "queues",
     "subjects",
-    "internal",
     "moderation",
     "support",
 ]

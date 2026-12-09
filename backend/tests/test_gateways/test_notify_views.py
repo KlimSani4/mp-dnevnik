@@ -58,7 +58,7 @@ def test_screen_shows_choices_when_enabled() -> None:
 
 
 def test_everything_off_reads_plainly() -> None:
-    p = n.Prefs({T.DEADLINE: False}, {"notify": {"quiet": "off", "queue_open": False}})
+    p = n.Prefs({T.DEADLINE: False, T.QUEUE: False}, {"notify": {"quiet": "off"}})
     lines = text_of(n.summary(p)).splitlines()
     assert [line.split(" ", 1)[1] for line in lines] == [
         "Дедлайны · выключены",

@@ -101,6 +101,7 @@ const NOTIFICATION_TYPES: Record<string, MessageKey> = {
   vote: 'mod.stats.notif.vote',
   digest: 'mod.stats.notif.digest',
   class_reminder: 'mod.stats.notif.class_reminder',
+  queue: 'mod.stats.notif.queue',
 }
 
 function Section({ title, children, className }: { title: string; children: ReactNode; className?: string }) {

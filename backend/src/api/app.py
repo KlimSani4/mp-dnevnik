@@ -16,7 +16,6 @@ from src.api.routes import (
     dashboard,
     groups,
     health,
-    internal,
     moderation,
     notifications,
     queues,
@@ -204,7 +203,6 @@ def create_app() -> FastAPI:
     app.include_router(dashboard.router, prefix="/api/v1/dashboard", tags=["dashboard"])
     app.include_router(semesters.router, prefix="/api/v1/subjects", tags=["semesters"])
     app.include_router(notifications.router, prefix="/api/v1/notifications", tags=["notifications"])
-    app.include_router(internal.router, prefix="/api/v1/internal", tags=["internal"])
     app.include_router(queues.router, prefix="/api/v1/queues", tags=["queues"])
     app.include_router(subjects.router, prefix="/api/v1/subjects", tags=["subjects"])
     app.include_router(support.router, prefix="/api/v1/support", tags=["support"])

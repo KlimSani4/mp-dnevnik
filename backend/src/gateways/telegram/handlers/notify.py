@@ -120,7 +120,7 @@ class Prefs:
 
     @property
     def queue_open(self) -> bool:
-        return np.queue_open(self.settings)
+        return self.on(T.QUEUE)
 
 
 async def load_prefs(tg_id: int) -> Prefs | None:
@@ -420,7 +420,12 @@ def settings_view(p: Prefs) -> tuple[str, InlineKeyboardMarkup]:
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-_TOGGLES = {"deadline": T.DEADLINE, "digest": T.DIGEST, "remind": T.CLASS_REMINDER}
+_TOGGLES = {
+    "deadline": T.DEADLINE,
+    "digest": T.DIGEST,
+    "remind": T.CLASS_REMINDER,
+    "queue_open": T.QUEUE,
+}
 
 
 @router.callback_query(SetCb.filter())
@@ -436,7 +441,7 @@ async def on_setting(callback: CallbackQuery, callback_data: SetCb) -> None:
         ok = await save_prefs(tg_id, minutes=int(value))
     elif key == "quiet" and value in np.QUIET_CHOICES:
         ok = await save_prefs(tg_id, quiet=value)
-    elif key in ("breaks", "queue_open") and value in ("0", "1"):
+    elif key == "breaks" and value in ("0", "1"):
         ok = await save_prefs(tg_id, **{key: value == "1"})
     elif key != "open":
         await callback.answer()
