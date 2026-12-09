@@ -24,6 +24,7 @@ class NotificationType(enum.StrEnum):
     VOTE = "vote"
     DIGEST = "digest"
     CLASS_REMINDER = "class_reminder"  # за 10–15 минут до пары
+    QUEUE = "queue"  # очереди на сдачу: открыта, началась, «вы следующий», «ваша очередь»
 
 
 class Notification(Base, UUIDMixin):

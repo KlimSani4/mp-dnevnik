@@ -27,6 +27,7 @@ export type NotificationPreferenceType =
   | 'vote'
   | 'digest'
   | 'class_reminder'
+  | 'queue'
 
 export interface NotificationPreference {
   type: NotificationPreferenceType

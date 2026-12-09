@@ -54,6 +54,20 @@ async def open_queue(data: QueueCreate, user: CurrentUser, db: DBSession) -> Que
     return await _svc(db).open(data, user)
 
 
+@router.delete("/stale")
+async def delete_stale_queues(
+    user: CurrentUser, db: DBSession, group: str = Query(min_length=1, max_length=32)
+) -> dict[str, int]:
+    """Ведущий: удалить закрытые очереди и очереди прошлых дней."""
+    return {"deleted": await _svc(db).delete_stale(group, user)}
+
+
+@router.delete("/{queue_id}", status_code=204)
+async def delete_queue(queue_id: uuid.UUID, user: CurrentUser, db: DBSession) -> None:
+    """Ведущий: удалить очередь. Тем, кто в ней стоял, — сообщение в Telegram."""
+    await _svc(db).delete(queue_id, user)
+
+
 @router.get("/{queue_id}", response_model=QueueDetail)
 async def get_queue(queue_id: uuid.UUID, user: CurrentUser, db: DBSession) -> QueueDetail:
     return await _svc(db).detail(queue_id, user)
