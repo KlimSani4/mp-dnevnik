@@ -14,7 +14,7 @@ flowchart LR
     subgraph FE["Frontend · pod nginx"]
         NGINX["nginx<br/>статика + proxy /api/"]
         subgraph FEPKG["pnpm-монорепо"]
-            DESKTOP["desktop<br/>сайт, React SPA"]
+            DESKTOP["desktop<br/>сайт, React SPA,<br/>вход через Telegram и VK ID"]
             MINIAPP["miniapp<br/>Telegram Mini App"]
             SHARED["shared<br/>API-клиент, хуки TanStack Query,<br/>сторы Zustand, типы"]
         end
@@ -68,7 +68,7 @@ flowchart LR
     SERVICES --> INTEG -->|HTTP| RASP
     SERVICES --> NOTIFIER
     ROUTES -->|/auth/vk| VKAUTH -->|обмен code, user_info| VKID
-    BROWSER -.->|вход через VK ID, редирект<br/>на сайте ещё нет кнопки| VKID
+    BROWSER -->|вход через VK ID, OAuth-редирект| VKID
 
     BOT -->|long polling| TGAPI
     BOT --> SERVICES

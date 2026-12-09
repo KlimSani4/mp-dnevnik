@@ -29,7 +29,7 @@ Student <|-- Teacher
 rectangle "Nexora" {
   usecase "Войти" as Login
   usecase "через Telegram-бота\n(с подтверждением)" as LoginTG
-  usecase "через VK ID\n(в разработке)" as LoginVK
+  usecase "через VK ID" as LoginVK
   usecase "в Telegram Mini App" as LoginMini
   usecase "Дать согласие\nна обработку данных" as Consent
 
