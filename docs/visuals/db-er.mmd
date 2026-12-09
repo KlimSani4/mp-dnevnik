@@ -1,0 +1,281 @@
+erDiagram
+    semesters {
+        uuid id PK
+        string name
+        date start_date
+        date end_date
+        bool is_current
+    }
+    users {
+        uuid id PK
+        string display_name "null"
+        jsonb settings
+        bool is_moderator
+        bool is_teacher
+    }
+    audit_logs {
+        uuid id PK
+        uuid user_id FK "null"
+        string action
+        string resource "null"
+        string resource_id "null"
+        string ip_address "null"
+        string user_agent "null"
+    }
+    consent_records {
+        uuid id PK
+        uuid user_id FK
+        string consent_type
+        bool granted
+        string ip_address "null"
+        string user_agent "null"
+        string consent_text_hash
+        timestamp revoked_at "null"
+    }
+    groups {
+        uuid id PK
+        uuid owner_id FK
+        string code UK
+        string name "null"
+        jsonb settings
+        string invite_token "null"
+    }
+    identities {
+        uuid id PK
+        uuid user_id FK
+        string provider UK
+        string external_id UK
+        string username "null"
+        jsonb raw_data
+    }
+    notification_preferences {
+        uuid id PK
+        uuid user_id FK,UK
+        enum type UK
+        bool enabled
+    }
+    notifications {
+        uuid id PK
+        uuid user_id FK
+        enum type
+        string title
+        text message
+        bool is_read
+    }
+    support_requests {
+        uuid id PK
+        uuid user_id FK
+        uuid handled_by FK "null"
+        text message
+        enum status
+        text reply "null"
+        timestamp replied_at "null"
+    }
+    teacher_applications {
+        uuid id PK
+        uuid user_id FK
+        uuid reviewed_by FK "null"
+        string full_name
+        string department "null"
+        text comment "null"
+        enum status
+        timestamp reviewed_at "null"
+    }
+    group_chats {
+        uuid id PK
+        uuid group_id FK
+        string provider UK
+        string chat_id UK
+    }
+    students {
+        uuid id PK
+        uuid user_id FK,UK
+        uuid group_id FK,UK
+        enum role
+        bool verified
+        string joined_via "null"
+    }
+    subjects {
+        uuid id PK
+        uuid group_id FK "null"
+        uuid owner_id FK "null"
+        uuid parent_id FK "null"
+        string name
+        string short_name "null"
+        bool is_custom
+        int first_semester "null"
+        int last_semester "null"
+        string grades_url "null"
+    }
+    assignments {
+        uuid id PK
+        uuid group_id FK
+        uuid subject_id FK
+        uuid author_id FK
+        string title
+        text description "null"
+        timestamp deadline "null"
+        string priority
+        string link "null"
+        int votes_up
+        int votes_down
+        bool is_verified
+        bool is_personal
+        float max_points "null"
+        string kind "null"
+        int number "null"
+        int semester "null"
+    }
+    schedule_entries {
+        uuid id PK
+        uuid group_id FK
+        uuid subject_id FK
+        int weekday
+        int pair_number
+        time start_time
+        time end_time
+        string location "null"
+        string room "null"
+        string teacher "null"
+        string lesson_type "null"
+        date date_from "null"
+        date date_to "null"
+        string week_parity "null"
+        string external_link "null"
+        jsonb raw_data
+    }
+    subject_materials {
+        uuid id PK
+        uuid subject_id FK
+        uuid author_id FK "null"
+        uuid approved_by FK "null"
+        int semester "null"
+        string kind
+        string title
+        string url "null"
+        string file_key "null"
+        date lecture_date "null"
+        string status
+    }
+    subject_semesters {
+        uuid id PK
+        uuid subject_id FK,UK
+        uuid semester_id FK,UK
+        uuid student_id FK,UK
+        int total_labs
+        int done_labs
+        int total_pz
+        int done_pz
+        enum control_type
+    }
+    subject_tags {
+        uuid id PK
+        uuid subject_id FK,UK
+        uuid author_id FK "null"
+        string tag
+        string key UK
+    }
+    assignment_votes {
+        uuid id PK
+        uuid assignment_id FK,UK
+        uuid user_id FK,UK
+        int vote
+    }
+    lab_queues {
+        uuid id PK
+        uuid group_id FK
+        uuid subject_id FK "null"
+        uuid entry_id FK "null"
+        uuid created_by FK "null"
+        date lesson_date
+        time start_time "null"
+        string title
+        string mode
+        string status
+        int max_labs
+        timestamp started_at "null"
+        timestamp closed_at "null"
+    }
+    schedule_overrides {
+        uuid id PK
+        uuid entry_id FK
+        uuid author_id FK
+        uuid student_id FK "null"
+        enum scope
+        enum override_type
+        text value "null"
+        date date
+    }
+    task_statuses {
+        uuid id PK
+        uuid student_id FK,UK
+        uuid assignment_id FK,UK
+        enum state
+        float points "null"
+    }
+    lab_queue_entries {
+        uuid id PK
+        uuid queue_id FK,UK
+        uuid user_id FK,UK
+        uuid student_id FK
+        json labs
+        int position
+        string status
+        int skips
+        timestamp finished_at "null"
+    }
+    lab_queue_swaps {
+        uuid id PK
+        uuid queue_id FK
+        uuid from_entry_id FK
+        uuid to_entry_id FK
+        string status
+        timestamp resolved_at "null"
+    }
+
+    users |o--o{ audit_logs : "user_id"
+    users ||--o{ consent_records : "user_id"
+    users ||--o{ groups : "owner_id"
+    users ||--o{ identities : "user_id"
+    users ||--o{ notification_preferences : "user_id"
+    users ||--o{ notifications : "user_id"
+    users ||--o{ support_requests : "user_id"
+    users |o--o{ support_requests : "handled_by"
+    users ||--o{ teacher_applications : "user_id"
+    users |o--o{ teacher_applications : "reviewed_by"
+    groups ||--o{ group_chats : "group_id"
+    users ||--o{ students : "user_id"
+    groups ||--o{ students : "group_id"
+    groups |o--o{ subjects : "group_id"
+    users |o--o{ subjects : "owner_id"
+    subjects |o--o{ subjects : "parent_id"
+    groups ||--o{ assignments : "group_id"
+    subjects ||--o{ assignments : "subject_id"
+    users ||--o{ assignments : "author_id"
+    groups ||--o{ schedule_entries : "group_id"
+    subjects ||--o{ schedule_entries : "subject_id"
+    subjects ||--o{ subject_materials : "subject_id"
+    users |o--o{ subject_materials : "author_id"
+    users |o--o{ subject_materials : "approved_by"
+    subjects ||--o{ subject_semesters : "subject_id"
+    semesters ||--o{ subject_semesters : "semester_id"
+    students ||--o{ subject_semesters : "student_id"
+    subjects ||--o{ subject_tags : "subject_id"
+    users |o--o{ subject_tags : "author_id"
+    assignments ||--o{ assignment_votes : "assignment_id"
+    users ||--o{ assignment_votes : "user_id"
+    groups ||--o{ lab_queues : "group_id"
+    subjects |o--o{ lab_queues : "subject_id"
+    schedule_entries |o--o{ lab_queues : "entry_id"
+    users |o--o{ lab_queues : "created_by"
+    schedule_entries ||--o{ schedule_overrides : "entry_id"
+    users ||--o{ schedule_overrides : "author_id"
+    students |o--o{ schedule_overrides : "student_id"
+    students ||--o{ task_statuses : "student_id"
+    assignments ||--o{ task_statuses : "assignment_id"
+    lab_queues ||--o{ lab_queue_entries : "queue_id"
+    users ||--o{ lab_queue_entries : "user_id"
+    students ||--o{ lab_queue_entries : "student_id"
+    lab_queues ||--o{ lab_queue_swaps : "queue_id"
+    lab_queue_entries ||--o{ lab_queue_swaps : "from_entry_id"
+    lab_queue_entries ||--o{ lab_queue_swaps : "to_entry_id"
