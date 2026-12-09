@@ -22,7 +22,6 @@ callback_data (лимит Telegram — 64 байта, поэтому id в hex �
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
@@ -30,7 +29,6 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 
 from aiogram import F, Router
-from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -40,7 +38,9 @@ from src.core.models.queue import LabQueueEntry, QueueMode
 from src.core.models.user import User
 from src.core.schemas.queue import QueueCreate, QueueDetail
 from src.core.services.queue import LabQueueService
+from src.gateways.telegram import rich
 from src.gateways.telegram.deps import get_session
+from src.shared.emoji import ic, icon_id
 from src.shared.exceptions import AppException
 
 logger = logging.getLogger(__name__)
@@ -124,11 +124,40 @@ def _hex(value: str) -> uuid.UUID | None:
         return None
 
 
+# Эмодзи в начале подписи → иконка набора. Подписи остаются с обычными эмодзи: если свои
+# иконки выключены, кнопки выглядят как раньше.
+_LEAD_ICONS = {
+    "✅": "done",
+    "❌": "close",
+    "✋": "add",
+    "🔢": "edit",
+    "🚪": "leave",
+    "⏭": "next",
+    "⤵️": "next",
+    "🔁": "refresh",
+    "🔄": "refresh",
+    "🚶": "leave",
+    "▶️": "next",
+    "🔒": "close",
+    "📋": "queue",
+    "📝": "edit",
+    "💾": "done",
+    "➕": "add",
+    "←": "back",
+}
+
+
+def _button(text: str, data: str) -> InlineKeyboardButton:
+    lead, _, rest = text.partition(" ")
+    icon = icon_id(_LEAD_ICONS[lead]) if lead in _LEAD_ICONS and rest else None
+    if icon is None:
+        return InlineKeyboardButton(text=text, callback_data=data)
+    return InlineKeyboardButton(text=rest, callback_data=data, icon_custom_emoji_id=icon)
+
+
 def _kb(rows: list[list[tuple[str, str]]]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text=t, callback_data=d) for t, d in row] for row in rows if row
-        ]
+        inline_keyboard=[[_button(t, d) for t, d in row] for row in rows if row]
     )
 
 
@@ -156,43 +185,51 @@ def _labs(labs: list[int]) -> str:
 
 
 def render_card(q: QueueDetail) -> str:
+    """Карточка очереди (rich HTML): кто за кем — таблицей."""
     when = q.lesson_date.strftime("%d.%m")
     if q.start_time:
         when += f" {q.start_time.strftime('%H:%M')}"
-    lines = [
-        f"📋 <b>{escape(q.title)}</b> · {when}",
-        f"{STATUS_TITLES.get(q.status, q.status)} · порядок: {MODE_TITLES.get(QueueMode(q.mode), q.mode)}",
-        f"За подход — до {q.max_labs} ЛР",
-        "",
+    status = STATUS_TITLES.get(q.status, q.status)
+    order = MODE_TITLES.get(QueueMode(q.mode), q.mode)
+    parts = [
+        f"<h3>{ic('queue')} {escape(q.title)}</h3>",
+        f"<p><i>{when} · {status} · {order} · до {q.max_labs} ЛР за подход</i></p>",
     ]
     if not q.entries:
-        lines.append("<i>В очереди пока никого.</i>")
-    for e in q.entries[:MAX_LINES]:
-        name = "<b>Вы</b>" if e.is_me else escape(e.name)
-        tail = f" — ЛР {_labs(e.labs)}"
-        if e.status == "current":
-            lines.append(f"▶️ Сдаёт: {name}{tail}")
-        else:
-            lines.append(f"{e.position}. {name}{tail}")
-    if len(q.entries) > MAX_LINES:
-        lines.append(f"… и ещё {len(q.entries) - MAX_LINES}")
+        parts.append("<p>В очереди пока никого.</p>")
+    else:
+        rows = []
+        for e in q.entries[:MAX_LINES]:
+            name = "<mark>Вы</mark>" if e.is_me else escape(e.name)
+            place = "сдаёт" if e.status == "current" else str(e.position)
+            if e.status == "current":
+                name = f"<b>{name}</b>"
+            rows.append(f"<tr><td>{place}</td><td>{name}</td><td>ЛР {_labs(e.labs)}</td></tr>")
+        parts.append(f"<table compact striped>{''.join(rows)}</table>")
+        if len(q.entries) > MAX_LINES:
+            parts.append(f"<p><i>… и ещё {len(q.entries) - MAX_LINES}</i></p>")
 
     passed = sum(e.status == "passed" for e in q.finished)
     failed = len(q.finished) - passed
     if q.finished:
-        lines += ["", f"✅ Сдали: {passed} · ❌ не сдали: {failed}"]
+        parts.append(f"<p>{ic('done')} Сдали: {passed} · {ic('close')} не сдали: {failed}</p>")
 
     me = q.me
     if me and me.status == "current":
-        lines += ["", "🔔 <b>Ваша очередь сдавать!</b>"]
+        parts.append(f"<p>{ic('class')} <b>Ваша очередь сдавать</b></p>")
     elif me and me.status == "waiting":
         ahead = me.position - 1 + (1 if any(e.status == "current" for e in q.entries) else 0)
-        lines += ["", f"Вы {me.position}-й в очереди, впереди {ahead}."]
+        parts.append(f"<p>Вы {me.position}-й в очереди, впереди {ahead}.</p>")
     for s in q.incoming_swaps:
-        lines += ["", f"🔁 {escape(s.from_name)} просит поменяться с вами местами."]
+        parts.append(
+            f"<p>{ic('refresh')} {escape(s.from_name)} просит поменяться с вами местами.</p>"
+        )
     if q.outgoing_swap:
-        lines += ["", f"⏳ Ждём ответа от {escape(q.outgoing_swap.to_name)} на обмен местами."]
-    return "\n".join(lines)
+        parts.append(
+            f"<p>{ic('time')} Ждём ответа от {escape(q.outgoing_swap.to_name)} "
+            "на обмен местами.</p>"
+        )
+    return "".join(parts)
 
 
 def card_keyboard(q: QueueDetail) -> InlineKeyboardMarkup:
@@ -268,10 +305,8 @@ async def _run(callback: CallbackQuery, action: Action, toast: str | None = None
         return
 
     await callback.answer(toast or "")
-    if isinstance(callback.message, Message):
-        # «message is not modified» на «Обновить» без изменений — не ошибка
-        with contextlib.suppress(TelegramBadRequest):
-            await callback.message.edit_text(text, reply_markup=markup)
+    # «message is not modified» на «Обновить» без изменений rich.show глотает сам
+    await rich.show(callback, text, markup)
 
 
 def _card(q: QueueDetail) -> tuple[str, InlineKeyboardMarkup]:
@@ -288,10 +323,10 @@ async def _list(
         )
     queues = await svc.list_for_group(group.code, user)
     is_host = await svc.is_host(group.id, user)
-    lines = [f"📋 <b>Очереди группы {escape(group.code)}</b>", ""]
+    lines = [f"<h3>{ic('queue')} Очереди группы {escape(group.code)}</h3>"]
     rows: list[list[tuple[str, str]]] = []
     if not queues:
-        lines.append("Сейчас открытых очередей нет.")
+        lines.append("<p>Сейчас открытых очередей нет.</p>")
     for q in queues:
         mark = STATUS_TITLES.get(q.status, q.status).split()[0]
         mine = f" · вы {q.my_position}-й" if q.my_position else ""
@@ -303,7 +338,7 @@ async def _list(
         if any(q.status == "closed" or q.lesson_date < _today().date() for q in queues):
             rows.append([("🧹 Убрать прошедшие", "q:cln")])
     rows.append([("🔄 Обновить", "q:l")])
-    return "\n".join(lines), _kb(rows)
+    return "".join(lines), _kb(rows)
 
 
 # ─── Команда ───
@@ -321,7 +356,7 @@ async def cmd_queue(message: Message) -> None:
     except AppException as e:
         await message.answer(_err(e))
         return
-    await message.answer(text, reply_markup=markup)
+    await rich.answer(message, text, markup)
 
 
 # ─── Колбэки ───
@@ -361,12 +396,12 @@ async def cb_pick_labs(callback: CallbackQuery) -> None:
         joined = q.me is not None and q.me.status in ("waiting", "current")
         chosen = [n for n in range(1, MAX_LAB_BUTTON + 1) if mask >> (n - 1) & 1]
         text = (
-            f"📋 <b>{escape(q.title)}</b>\n\n"
+            f"{ic('queue')} <b>{escape(q.title)}</b>\n\n"
             f"Какие ЛР сдаёте? Можно до {q.max_labs} за раз.\n"
             f"Выбрано: {_labs(chosen) if chosen else '—'}"
         )
         if len(chosen) > q.max_labs:
-            text += f"\n\n⚠️ Слишком много — оставьте не больше {q.max_labs}."
+            text += f"\n\n{ic('warn')} Слишком много — оставьте не больше {q.max_labs}."
         return text, labs_keyboard(qid.hex, mask, q.max_labs, joined)
 
     await _run(callback, act)
@@ -583,7 +618,7 @@ async def cb_new_lessons(callback: CallbackQuery) -> None:
         ]
         rows.append([("← Назад", "q:l")])
         text = (
-            "На какую пару открыть очередь? ✅ — очередь уже есть."
+            f"На какую пару открыть очередь? {ic('done')} — очередь уже есть."
             if lessons
             else "Сегодня пар нет — открыть очередь не на что."
         )

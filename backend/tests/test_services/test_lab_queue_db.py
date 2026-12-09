@@ -1,3 +1,5 @@
+from typing import Any
+
 """Очередь на сдачу ЛР (#62). Тесты на настоящей PostgreSQL."""
 
 import uuid
@@ -346,7 +348,9 @@ class FakeCallback:
 
     @property
     def text(self) -> str:
-        return str(self.message.edit_text.call_args.args[0])
+        from src.gateways.telegram.rich import text_of
+
+        return text_of(str(self.message.edit_text.call_args.args[0]))
 
     @property
     def buttons(self) -> dict[str, str]:
@@ -377,10 +381,16 @@ async def bot(world: World, monkeypatch: pytest.MonkeyPatch) -> World:
         async with world.maker() as s:
             yield s
 
-    async def notify(_s: object, uid: uuid.UUID, text: str, buttons: list[tuple[str, str]]) -> None:
+    async def notify(
+        _s: object, uid: uuid.UUID, text: str, buttons: list[tuple[str, str]], **_kw: object
+    ) -> None:
         world.sent.append((uid, text, buttons))
 
+    async def show(callback: Any, text: str, reply_markup: Any = None) -> None:
+        await callback.message.edit_text(text, reply_markup=reply_markup)
+
     monkeypatch.setattr(handlers, "get_session", session)
+    monkeypatch.setattr(handlers.rich, "show", show)
     monkeypatch.setattr(queue_service, "telegram_notify", notify)
     monkeypatch.setattr(handlers, "_today", lambda: datetime.combine(DAY, time(9, 0)))
     return world
@@ -440,17 +450,17 @@ async def test_bot_full_flow(bot: World) -> None:
     assert "Ждём ответа" in cb.text
     swap_cb = bot.sent[-1][2][0][1]
     cb = await press(anna, swap_cb)
-    assert cb.text.index("<b>Вы</b>") > cb.text.index("vera")
+    assert cb.text.index("· Вы ·") > cb.text.index("vera")
 
     cb = await press(head, f"q:st:{qid}")
-    assert "Сдаёт: vera" in cb.text
+    assert "сдаёт · vera" in cb.text
     cb = await press(head, cb.buttons["✅ Сдал"])
-    assert "Сдаёт: boris" in cb.text and "Сдали: 1" in cb.text
+    assert "сдаёт · boris" in cb.text and "Сдали: 1" in cb.text
     cb = await press(boris, f"q:v:{qid}")
     assert "Ваша очередь" in cb.text
     cb = await press(head, f"q:v:{qid}")
     cb = await press(head, cb.buttons["🚶 Нет на месте"])
-    assert "Сдаёт: anna" in cb.text
+    assert "сдаёт · anna" in cb.text
 
     cb = await press(boris, f"q:x:{qid}")
     cb = await press(head, f"q:cl:{qid}")
@@ -486,33 +496,69 @@ def _to(w: World, name: str) -> list[str]:
     return [text for u, text, _ in w.sent if u == uid]
 
 
-async def test_open_and_start_notify_group(world: World) -> None:
-    """Открытие и старт — всей группе (кроме ведущего и неподтверждённых), с учётом настройки."""
+async def test_open_and_turn_notifications(world: World) -> None:
     from src.core.models.notification import NotificationPreference, NotificationType
 
     w = world
     async with w.maker() as s:
         s.add(
             NotificationPreference(
-                user_id=w.users["gleb"].id, type=NotificationType.QUEUE, enabled=False
+                user_id=w.users["boris"].id, type=NotificationType.QUEUE, enabled=False
             )
         )
         await s.commit()
 
     qid = await _open(w)
-    told = {u for u, text, _ in w.sent if "Открыта запись" in text}
-    assert told == {w.users[n].id for n in ("anna", "boris", "vera")}
-    assert all("q:p:" in b[0][1] for u, t, b in w.sent if "Открыта запись" in t)
+    by = {u.id: n for n, u in w.users.items()}
+    opened = {by[uid] for uid, text, _ in w.sent if text.startswith("Открыта очередь")}
+    assert opened == {"anna", "vera", "gleb"}  # без старосты, неподтверждённого и выключившего
+    assert w.sent[0][2] == [("Записаться", f"q:p:{qid.hex}:0")]
 
     for n in ("anna", "boris", "vera"):
         await w.run("join", qid, [1], w.users[n])
     w.sent.clear()
-    await w.run("start", qid, w.users["head"])
-    assert any("Ваша очередь" in t for t in _to(w, "anna"))
-    assert any("следующий" in t for t in _to(w, "boris"))
+    q = await w.run("start", qid, w.users["head"])
+    turns = [
+        (by[uid], text.split(" · ")[0])
+        for uid, text, _ in w.sent
+        if not text.startswith("Началась сдача")
+    ]
+    assert turns == [("anna", "<b>Ваша очередь сдавать</b>"), ("boris", "Вы следующий в очереди")]
+    # Новости о старте: Вере — её место, Глебу — что можно записаться; Борис выключил
     assert any("Вы 2-й" in t for t in _to(w, "vera"))
-    assert _to(w, "gleb") == []  # отключил «Очереди»
+    assert any("Ещё можно записаться" in t for t in _to(w, "gleb"))
+    assert not any(t.startswith("Началась сдача") for t in _to(w, "boris"))
     assert _to(w, "head") == []
+
+    w.sent.clear()
+    await w.run("mark", qid, q.entries[0].id, "passed", w.users["head"])
+    assert [by[uid] for uid, _, _ in w.sent] == ["boris", "vera"]
+
+
+@pytest.mark.parametrize(("quiet", "silent"), [("off", None), ("all", True)])
+async def test_open_notification_two_groups_and_quiet(
+    world: World, monkeypatch: pytest.MonkeyPatch, quiet: str, silent: bool | None
+) -> None:
+    from unittest.mock import AsyncMock
+
+    from src.core.models.user import Identity
+    from src.core.services import notify_prefs as np
+    from src.core.services.queue import telegram_notify
+    from src.gateways.telegram import bot as tg_bot
+
+    fake = AsyncMock()
+    monkeypatch.setattr(tg_bot, "get_bot", AsyncMock(return_value=fake))
+    monkeypatch.setattr(np, "in_quiet_hours", lambda *_: quiet == "all")
+    uid = world.users["anna"].id
+    async with world.maker() as s:
+        other = Group(code="231-329", name="231-329", owner_id=uid)
+        s.add_all([other, Identity(user_id=uid, provider="telegram", external_id="77")])
+        await s.flush()
+        s.add(Student(user_id=uid, group_id=other.id, role=StudentRole.STUDENT, verified=True))
+        await s.commit()
+        await telegram_notify(s, uid, "Открыта очередь", [("Записаться", "q")], defer=True)
+    fake.send_message.assert_awaited_once()
+    assert fake.send_message.await_args.kwargs.get("disable_notification") is silent
 
 
 async def test_turn_notifications_follow_the_line(world: World) -> None:
@@ -573,3 +619,40 @@ async def test_delete_stale(world: World, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(qs, "moscow_today", lambda: DAY.replace(day=DAY.day + 1))
     async with w.maker() as s:
         assert await w.svc(s).delete_stale("241-327", w.users["head"]) == 1
+
+
+async def test_real_delivery_runs_in_background(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Без подставленного notify рассылка уходит фоновой задачей со своей сессией
+    и не ждёт Telegram внутри запроса."""
+    import asyncio
+
+    import src.core.services.queue as qs
+    import src.shared.database as db
+
+    w = world
+    calls: list[tuple[uuid.UUID, str, bool]] = []
+
+    async def fake_notify(
+        session: AsyncSession,
+        uid: uuid.UUID,
+        text: str,
+        buttons: list[tuple[str, str]],
+        *,
+        defer: bool = False,
+    ) -> None:
+        assert session is not None
+        calls.append((uid, text, defer))
+
+    monkeypatch.setattr(qs, "telegram_notify", fake_notify)
+    monkeypatch.setattr(db, "async_session_maker", w.maker)
+    async with w.maker() as s:
+        await LabQueueService(s).open(
+            QueueCreate(group_code="241-327", entry_id=w.entry_id, lesson_date=DAY),
+            w.users["head"],
+        )
+    await asyncio.gather(*list(qs._background))
+    told = {uid for uid, text, _ in calls if text.startswith("Открыта очередь")}
+    assert told == {w.users[n].id for n in ("anna", "boris", "vera", "gleb")}
+    assert all(defer for _, _, defer in calls)

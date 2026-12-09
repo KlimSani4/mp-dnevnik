@@ -16,6 +16,7 @@ from html import escape
 from typing import Any
 
 from src.core.models.schedule import OverrideScope, OverrideType, ScheduleEntry, ScheduleOverride
+from src.shared.emoji import ic
 
 # Ключ в users.settings и допустимые значения «за сколько минут напоминать»
 SETTINGS_KEY = "class_reminder_minutes"
@@ -154,31 +155,31 @@ def unique(lessons: Iterable[Lesson]) -> list[Lesson]:
 
 def format_reminder(lesson: Lesson, minutes: int) -> str:
     """Текст напоминания (HTML для Telegram)."""
-    lines = [f"🔔 <b>Через {minutes} минут — {escape(lesson.subject)}</b>", ""]
+    lines = [f"{ic('class')} <b>Через {minutes} минут — {escape(lesson.subject)}</b>", ""]
 
     when = lesson.start.strftime("%H:%M")
     if lesson.end:
         when += f"–{lesson.end.strftime('%H:%M')}"
-    lines.append(f"🕐 {when}")
+    lines.append(f"{ic('time')} {when}")
 
     if lesson.lesson_type and lesson.lesson_type != "custom":
-        lines.append(f"📖 {escape(lesson.lesson_type)}")
+        lines.append(f"{ic('subject')} {escape(lesson.lesson_type)}")
     if lesson.teacher:
-        lines.append(f"👤 {escape(lesson.teacher)}")
+        lines.append(f"{ic('teacher')} {escape(lesson.teacher)}")
 
     if lesson.online:
-        lines.append("💻 Онлайн" + ("" if lesson.link else " — ссылки пока нет"))
-    if lesson.room and not (lesson.online and _looks_online(lesson.room)):
-        lines.append(f"📍 {escape(lesson.room)}")
+        lines.append(f"{ic('online')} Онлайн" + ("" if lesson.link else " — ссылки пока нет"))
+    if lesson.room and not (lesson.online and looks_online(lesson.room)):
+        lines.append(f"{ic('room')} {escape(lesson.room)}")
     if lesson.link:
-        lines.append(f'🔗 <a href="{escape(lesson.link, quote=True)}">Подключиться</a>')
+        lines.append(f'{ic("link")} <a href="{escape(lesson.link, quote=True)}">Подключиться</a>')
 
     if not lesson.room and not lesson.link:
-        lines.append("📍 Аудитория не указана")
+        lines.append(f"{ic('room')} Аудитория не указана")
     return "\n".join(lines)
 
 
-def _looks_online(room: str) -> bool:
+def looks_online(room: str) -> bool:
     """В поле аудитории у онлайн-пар обычно «Webinar» / «Онлайн» — дублировать не нужно."""
     low = room.lower()
     return any(word in low for word in ("webinar", "вебинар", "онлайн", "online", "zoom"))

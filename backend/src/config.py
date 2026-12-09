@@ -37,8 +37,16 @@ class Settings(BaseSettings):
 
     # Telegram
     TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_BOT_USERNAME: str = "nexora_mpu_bot"  # вход на сайте через бота
     TELEGRAM_WEBHOOK_URL: str = ""
     TELEGRAM_WEBHOOK_SECRET: str = ""
+    # Свои иконки (кастомные эмодзи) в сообщениях и на кнопках. Telegram пускает их
+    # только если у владельца бота Premium; выключено — обычные эмодзи.
+    TELEGRAM_CUSTOM_EMOJI: bool = False
+    # Сайт для кнопок «Открыть на сайте». WEBAPP_URL (https) — тот же сайт как мини-апп
+    # Telegram: кнопки открывают его внутри Telegram. Пусто — обычная ссылка на SITE_URL.
+    SITE_URL: str = "https://nexora.digitaldrugs.tech"
+    TELEGRAM_WEBAPP_URL: str = ""
 
     # VK
     VK_CLIENT_ID: str = ""

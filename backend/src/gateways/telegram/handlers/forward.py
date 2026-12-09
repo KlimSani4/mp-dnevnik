@@ -5,6 +5,7 @@ import logging
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from html import escape
 from typing import Any
 
 from aiogram import F, Router
@@ -16,6 +17,10 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     Message,
 )
+
+from src.gateways.telegram import rich
+from src.gateways.telegram.ui import button
+from src.shared.emoji import ic
 
 logger = logging.getLogger(__name__)
 router = Router(name="forward")
@@ -180,9 +185,9 @@ def _preview_keyboard(payload: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="✅ Создать", callback_data=f"fw_create:{payload}"),
-                InlineKeyboardButton(text="✏️ Изменить", callback_data=f"fw_edit:{payload}"),
-                InlineKeyboardButton(text="❌ Отмена", callback_data="fw_cancel"),
+                button("Создать", "done", callback_data=f"fw_create:{payload}", style="success"),
+                button("Изменить", "edit", callback_data=f"fw_edit:{payload}"),
+                button("Отмена", "close", callback_data="fw_cancel"),
             ]
         ]
     )
@@ -200,7 +205,7 @@ def _subject_keyboard(subjects: list[Any], payload_base: str) -> InlineKeyboardM
                 )
             ]
         )
-    rows.append([InlineKeyboardButton(text="❌ Отмена", callback_data="fw_cancel")])
+    rows.append([button("Отмена", "close", callback_data="fw_cancel")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -208,11 +213,13 @@ def _format_preview(title: str, subject_name: str | None, deadline: datetime | N
     deadline_str = deadline.strftime("%d.%m.%Y") if deadline else "не найден"
     subj_str = subject_name or "не определён"
     return (
-        "📋 <b>Новое задание из пересланного сообщения</b>\n\n"
-        f"📌 Название: <b>{title}</b>\n"
-        f"📚 Предмет: <b>{subj_str}</b>\n"
-        f"⏰ Дедлайн: <b>{deadline_str}</b>\n\n"
-        "Всё верно?"
+        f"<h3>{ic('add')} Новое задание</h3>"
+        "<p><i>из пересланного сообщения</i></p>"
+        "<table compact>"
+        f"<tr><td>Название</td><td><b>{escape(title)}</b></td></tr>"
+        f"<tr><td>{ic('subject')} Предмет</td><td>{escape(subj_str)}</td></tr>"
+        f"<tr><td>{ic('deadline')} Дедлайн</td><td>{deadline_str}</td></tr>"
+        "</table><p>Всё верно?</p>"
     )
 
 
@@ -288,7 +295,7 @@ async def handle_forwarded_message(message: Message) -> None:
 
     encoded = _encode_payload(payload)
     preview = _format_preview(title, payload["sn"], deadline)
-    await message.answer(preview, parse_mode="HTML", reply_markup=_preview_keyboard(encoded))
+    await rich.answer(message, preview, _preview_keyboard(encoded))
 
 
 # ── callback: create ──────────────────────────────────────────────────────────
@@ -344,9 +351,12 @@ async def cb_forward_create(callback: CallbackQuery) -> None:
             await session.refresh(assignment)
 
         deadline_str = deadline.strftime("%d.%m.%Y") if deadline else "без дедлайна"
-        await callback.message.edit_text(  # type: ignore[union-attr]
-            f"✅ Задание создано!\n\n📌 <b>{data['t']}</b>\n📚 {data['sn']}\n⏰ {deadline_str}",
-            parse_mode="HTML",
+        await rich.show(
+            callback,
+            f"<h3>{ic('done')} Задание создано</h3><table compact>"
+            f"<tr><td>Название</td><td><b>{escape(data['t'])}</b></td></tr>"
+            f"<tr><td>{ic('subject')} Предмет</td><td>{escape(data['sn'] or '—')}</td></tr>"
+            f"<tr><td>{ic('deadline')} Дедлайн</td><td>{deadline_str}</td></tr></table>",
         )
     except Exception as e:
         logger.exception("Failed to create assignment from forward: %s", e)
@@ -363,7 +373,7 @@ async def cb_forward_cancel(callback: CallbackQuery, state: FSMContext) -> None:
     try:
         await callback.message.delete()  # type: ignore[union-attr]
     except Exception:
-        await callback.message.edit_text("❌ Отменено.")  # type: ignore[union-attr]
+        await rich.show(callback, "<p>Отменено.</p>")
 
 
 # ── callback: edit (entry point) ─────────────────────────────────────────────
@@ -377,7 +387,7 @@ async def cb_forward_edit(callback: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(fw_payload=data)
     await state.set_state(ForwardEdit.waiting_for_title)
     await callback.message.answer(  # type: ignore[union-attr]
-        f"✏️ <b>Редактирование</b>\n\n"
+        f"{ic('edit')} <b>Редактирование</b>\n\n"
         f"Текущее название: <b>{data['t']}</b>\n\n"
         "Введи новое название (или отправь «-» чтобы оставить текущее):",
         parse_mode="HTML",
@@ -412,7 +422,7 @@ async def fw_edit_title(message: Message, state: FSMContext) -> None:
     encoded_base = _encode_payload(payload)
     await state.set_state(ForwardEdit.waiting_for_subject)
     await message.answer(
-        "📚 Выбери предмет:",
+        f"{ic('subject')} Выбери предмет:",
         reply_markup=_subject_keyboard(subjects, encoded_base),
     )
 
@@ -445,7 +455,7 @@ async def cb_forward_subject(callback: CallbackQuery, state: FSMContext) -> None
         else "не задан"
     )
     await callback.message.answer(  # type: ignore[union-attr]
-        f"⏰ Текущий дедлайн: <b>{deadline_str}</b>\n\n"
+        f"{ic('deadline')} Текущий дедлайн: <b>{deadline_str}</b>\n\n"
         "Введи новый дедлайн (например: 25.05, 25 мая, пятницу) или «-» чтобы оставить:",
         parse_mode="HTML",
     )
@@ -469,4 +479,4 @@ async def fw_edit_deadline(message: Message, state: FSMContext) -> None:
     deadline_dt = datetime.fromisoformat(payload["d"]) if payload.get("d") else None
     encoded = _encode_payload(payload)
     preview = _format_preview(payload["t"], payload.get("sn"), deadline_dt)
-    await message.answer(preview, parse_mode="HTML", reply_markup=_preview_keyboard(encoded))
+    await rich.answer(message, preview, _preview_keyboard(encoded))

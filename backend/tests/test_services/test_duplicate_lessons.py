@@ -14,6 +14,7 @@ from src.core.models.schedule import ScheduleEntry, Subject
 from src.core.services import class_reminder as cr
 from src.core.services import daily_digest as dd
 from src.core.services.schedule import ScheduleService
+from src.gateways.telegram.rich import text_of
 
 SUBJECT = "Автоматизация процессов жизненного цикла программных средств"
 
@@ -163,19 +164,20 @@ def test_morning_lists_lessons_and_deadlines() -> None:
     ]
     text = dd.format_morning(lessons, deadlines, today)
 
-    assert "Сегодня 2 пары, 14:30–17:40" in text
-    assert text.index("<b>14:30</b>") < text.index("<b>16:10</b>")
-    assert text.count("<b>16:10</b>") == 1
-    assert "лаб. работа · ав5108" in text
+    plain = text_of(text)
+    assert "Сегодня · 2 пары, 14:30–17:40" in plain
+    assert text.index("<td>14:30</td>") < text.index("<td>16:10</td>")
+    assert text.count("<td>16:10</td>") == 1
+    assert "лаб. работа · ав5108" in plain
     # дедлайны по порядку, время по Москве, «конец дня» без времени
-    assert "• сегодня до 18:00 — ЛР №2 &lt;html&gt;" in text
-    assert "• завтра — ЛР №3" in text
-    assert text.index("сегодня до 18:00") < text.index("завтра —")
+    assert "сегодня до 18:00 · ЛР №2 <html> · Сети" in plain
+    assert "завтра · ЛР №3" in plain
+    assert plain.index("сегодня до 18:00") < plain.index("завтра · ЛР №3")
 
 
 def test_morning_without_lessons_and_deadlines() -> None:
     text = dd.format_morning([], [], date(2026, 11, 5))
-    assert text == "☀️ <b>Доброе утро!</b> Сегодня пар нет"
+    assert text == "<h3>☀️ Сегодня пар нет</h3>"
 
 
 def test_morning_limits_deadlines() -> None:
@@ -184,17 +186,15 @@ def test_morning_limits_deadlines() -> None:
         for i in range(8)
     ]
     text = dd.format_morning([], deadlines, date(2026, 11, 5))
-    assert text.count("• ") == dd.DEADLINE_MAX
+    assert text.count("<td><b>Задание") == dd.DEADLINE_MAX
     assert "…и ещё 3" in text
 
 
 def test_long_subject_is_shortened() -> None:
-    text = dd.format_morning(
-        [dd.DigestLesson("Очень " * 20, time(9, 0))], [], date(2026, 11, 5)
-    )
-    line = text.splitlines()[2]
-    assert line.endswith("…")
-    assert len(line) < 80
+    text = dd.format_morning([dd.DigestLesson("Очень " * 20, time(9, 0))], [], date(2026, 11, 5))
+    subject = text.split("<td><b>", 1)[1].split("</b>", 1)[0]
+    assert subject.endswith("…")
+    assert len(subject) <= dd.SUBJECT_MAX
 
 
 def test_plural() -> None:

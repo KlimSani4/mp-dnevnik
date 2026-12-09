@@ -2,14 +2,18 @@
 
 import logging
 import re
-from html import escape
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from src.core.services.auth import AuthService, BotLoginError, complete_bot_login
+from src.gateways.telegram import rich
 from src.gateways.telegram.deps import get_session
+from src.gateways.telegram.handlers.notify import wizard_button
+from src.gateways.telegram.rich import esc
+from src.gateways.telegram.ui import button
+from src.shared.emoji import ic
 
 logger = logging.getLogger(__name__)
 router = Router(name="start")
@@ -21,10 +25,25 @@ COMMANDS: list[tuple[str, str]] = [
     ("schedule", "расписание на сегодня"),
     ("deadlines", "ближайшие дедлайны"),
     ("queue", "очередь на сдачу лабораторных"),
-    ("settings", "группа и уведомления"),
+    ("notify", "что и когда присылать"),
+    ("settings", "группа и аккаунт"),
     ("guide", "как работает Nexora"),
     ("help", "список команд"),
 ]
+
+_COMMAND_ICONS = {
+    "schedule": "digest",
+    "deadlines": "deadline",
+    "queue": "queue",
+    "notify": "class",
+    "settings": "settings",
+    "guide": "help",
+}
+HOME_COMMANDS = [(_COMMAND_ICONS[c], c, d) for c, d in COMMANDS if c in _COMMAND_ICONS]
+
+# В меню Telegram — одна команда. Остальные работают, если их набрать, но бот не
+# повторяет сайт: смотреть расписание, задания и очереди — в мини-аппе (#32).
+MENU: list[tuple[str, str]] = [("start", "группа, уведомления, открыть Nexora")]
 
 # Auth tokens are URL-safe base64 strings (no special chars except - and _)
 _AUTH_TOKEN_RE = re.compile(r"^[A-Za-z0-9_\-]{16,}$")
@@ -49,7 +68,7 @@ async def cb_auth_confirm(callback: CallbackQuery) -> None:
                 last_name=tg_user.last_name,
             )
         text = (
-            f"Привет, {escape(tg_user.first_name or '')}!\n\n"
+            f"Привет, {esc(tg_user.first_name or '')}!\n\n"
             "Вход подтверждён. Вернитесь на сайт — страница обновится автоматически."
         )
     except BotLoginError:
@@ -128,42 +147,59 @@ async def cmd_start(message: Message) -> None:
         await _join_by_invite(message, invite)
         return
 
-    from src.gateways.telegram.handlers.settings import _my_groups
+    from src.gateways.telegram.handlers.settings import ROLE_TITLES, _my_groups
 
     groups = await _my_groups(tg_user.id) or []
     if groups:
+        code, role, verified = groups[0]
+        status = ROLE_TITLES.get(role, role) if verified else "заявка ждёт старосту"
+        from src.gateways.telegram.handlers.notify import load_prefs, open_settings_button
+        from src.gateways.telegram.ui import site_button
+
+        prefs = await load_prefs(tg_user.id)
         welcome_text = (
-            f"С возвращением, {escape(tg_user.first_name)}!\n\n"
-            "• /schedule — пары на сегодня\n"
-            "• /deadlines — что скоро сдавать\n"
-            "• /queue — очередь на сдачу лабораторных\n"
-            "• /settings — группа и уведомления\n"
-            "• /guide — как всё устроено"
+            f"<h3>{ic('home')} Nexora</h3>"
+            "<table compact>"
+            f"<tr><td>{ic('group')} <b>Группа</b></td><td>{esc(code)} · {status}</td></tr>"
+            + (
+                f"<tr><td>{ic('class')} <b>Присылаю</b></td><td>{sending(prefs)}</td></tr>"
+                if prefs
+                else ""
+            )
+            + "</table>"
+            "<p>Расписание, задания и очереди — в Nexora. Сюда приходит только то, "
+            "что вы включили.</p>"
         )
+        setup = [] if await _setup_done(tg_user.id) else [[wizard_button()]]
         keyboard = InlineKeyboardMarkup(
             inline_keyboard=[
-                [InlineKeyboardButton(text="🌐 Открыть сайт", url=SITE_URL)],
-                [InlineKeyboardButton(text="❓ Как это работает", callback_data="guide:menu")],
+                [site_button("Открыть Nexora", icon="home"), open_settings_button()],
+                *setup,
             ]
         )
     else:
         welcome_text = (
-            f"Привет, {escape(tg_user.first_name)}! Я бот <b>Nexora</b> — расписание, задания "
-            "и дедлайны группы Московского Политеха в одном месте.\n\n"
-            "<b>Как начать</b>\n"
-            "1. Укажите группу — расписание подтянется само.\n"
-            "2. Староста подтвердит, что вы из группы. Если вы первый — станете старостой.\n"
-            "3. Дальше бот сам напомнит о парах и дедлайнах.\n\n"
-            "Начнём с группы 👇"
+            f"<h3>Привет, {esc(tg_user.first_name)}</h3>"
+            "<p><b>Nexora</b> — расписание, задания и дедлайны группы Московского Политеха "
+            "в одном месте.</p>"
+            "<ol>"
+            "<li>Укажите группу — расписание подтянется само.</li>"
+            "<li>Староста подтвердит, что вы из группы. Если вы первый — станете старостой.</li>"
+            "<li>Дальше бот пишет только по делу: напомнит о дедлайнах. Остальное — по запросу.</li>"
+            "</ol>"
         )
         keyboard = InlineKeyboardMarkup(
             inline_keyboard=[
-                [InlineKeyboardButton(text="📚 Указать группу", callback_data="settings:group")],
-                [InlineKeyboardButton(text="❓ Как это работает", callback_data="guide:menu")],
+                [
+                    button(
+                        "Указать группу", "group", callback_data="settings:group", style="primary"
+                    )
+                ],
+                [button("Как это работает", "help", callback_data="guide:menu")],
             ]
         )
 
-    await message.answer(welcome_text, parse_mode="HTML", reply_markup=keyboard)
+    await rich.answer(message, welcome_text, keyboard)
 
 
 async def _join_by_invite(message: Message, token: str) -> None:
@@ -189,20 +225,47 @@ async def _join_by_invite(message: Message, token: str) -> None:
         )
         return
     text, markup, _ = await _join(tg_user.id, code, joined_via="invite")
-    await message.answer(text, reply_markup=markup)
+    await rich.answer(message, text, markup)
+
+
+def sending(p: object) -> str:
+    """Что и когда присылаю — одной строкой для /start."""
+    from src.core.models.notification import NotificationType as T
+    from src.gateways.telegram.handlers.notify import Prefs
+
+    assert isinstance(p, Prefs)
+    what = [
+        name
+        for name, on in (
+            ("дедлайны", p.on(T.DEADLINE)),
+            ("открытие очереди", p.queue_open),
+            ("сводку", p.on(T.DIGEST)),
+            ("перед парой", p.on(T.CLASS_REMINDER)),
+        )
+        if on
+    ]
+    when = "только на переменах" if p.breaks else "в любое время, кроме тишины"
+    return f"{', '.join(what) or 'ничего'}; {when}"
+
+
+async def _setup_done(tg_id: int) -> bool:
+    from src.core.services.notify_prefs import is_setup_done
+    from src.gateways.telegram.handlers.notify import load_prefs
+
+    p = await load_prefs(tg_id)
+    return p is None or is_setup_done(p.settings)
 
 
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
     """/help — команды и куда идти дальше."""
-    await message.answer(
-        "<b>Команды</b>\n\n"
-        + "\n".join(f"/{c} — {d}" for c, d in COMMANDS)
-        + "\n\nНе понятно, как всё устроено? /guide — коротко по темам.\n"
-        "Вопрос или ошибка — Настройки → «Поддержка» на сайте.",
-        reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[
-                [InlineKeyboardButton(text="❓ Как это работает", callback_data="guide:menu")]
-            ]
+    rows = "".join(f"<tr><td>/{c}</td><td>{d}</td></tr>" for c, d in COMMANDS)
+    await rich.answer(
+        message,
+        f"<h3>Команды</h3><table compact striped>{rows}</table>"
+        "<footer>Как всё устроено — /guide. Вопрос или ошибка — Настройки → «Поддержка» "
+        "на сайте.</footer>",
+        InlineKeyboardMarkup(
+            inline_keyboard=[[button("Как это работает", "help", callback_data="guide:menu")]]
         ),
     )

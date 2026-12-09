@@ -8,7 +8,10 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from src.gateways.telegram import rich
 from src.gateways.telegram.deps import get_session
+from src.gateways.telegram.ui import button
+from src.shared.emoji import ic
 
 router = Router(name="settings")
 
@@ -37,8 +40,8 @@ async def _my_groups(tg_id: int) -> list[tuple[str, str, bool]] | None:
 
 def _group_line(code: str, role: str, verified: bool) -> str:
     if not verified:
-        return f"<b>{escape(code)}</b> — заявка ждёт подтверждения старосты"
-    return f"<b>{escape(code)}</b> — {ROLE_TITLES.get(role, role)}"
+        return f"<b>{escape(code)}</b> · заявка ждёт подтверждения старосты"
+    return f"<b>{escape(code)}</b> · {ROLE_TITLES.get(role, role)}"
 
 
 async def settings_view(tg_id: int, first_name: str) -> tuple[str, InlineKeyboardMarkup]:
@@ -49,35 +52,29 @@ async def settings_view(tg_id: int, first_name: str) -> tuple[str, InlineKeyboar
             InlineKeyboardMarkup(inline_keyboard=[]),
         )
     rows: list[list[InlineKeyboardButton]] = []
-    lines = ["⚙️ <b>Настройки</b>", "", f"<b>Вы:</b> {escape(first_name)}"]
+    table = [f"<tr><td>{ic('teacher')} Вы</td><td>{escape(first_name)}</td></tr>"]
+    note = ""
     if groups:
-        lines.append("<b>Группа:</b> " + "; ".join(_group_line(*g) for g in groups))
-        for code, _, _ in groups:
-            rows.append(
-                [
-                    InlineKeyboardButton(
-                        text=f"🚪 Выйти из {code}", callback_data=f"group:leave:{code}"
-                    )
-                ]
-            )
-        rows.insert(
-            0, [InlineKeyboardButton(text="🔁 Другая группа", callback_data="settings:group")]
-        )
-    else:
-        lines += [
-            "<b>Группа:</b> не указана",
-            "",
-            "Без группы нет расписания и заданий — укажите её первой.",
+        table += [
+            f"<tr><td>{ic('group')} Группа</td><td>{_group_line(*g)}</td></tr>" for g in groups
         ]
+        for code, _, _ in groups:
+            rows.append([button(f"Выйти из {code}", "leave", callback_data=f"group:leave:{code}")])
+        rows.insert(0, [button("Другая группа", "refresh", callback_data="settings:group")])
+    else:
+        table.append(f"<tr><td>{ic('group')} Группа</td><td>не указана</td></tr>")
+        note = "<p>Без группы нет расписания и заданий — укажите её первой.</p>"
         rows.insert(
-            0, [InlineKeyboardButton(text="📚 Указать группу", callback_data="settings:group")]
+            0,
+            [button("Указать группу", "group", callback_data="settings:group", style="primary")],
         )
     rows += [
-        [InlineKeyboardButton(text="🔔 Уведомления", callback_data="settings:notifications")],
-        [InlineKeyboardButton(text="🌐 Открыть сайт", url=SITE_URL)],
-        [InlineKeyboardButton(text="❓ Как это работает", callback_data="guide:menu")],
+        [button("Уведомления", "class", callback_data="settings:notifications")],
+        [button("Открыть сайт", "web", url=SITE_URL)],
+        [button("Как это работает", "help", callback_data="guide:menu")],
     ]
-    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+    text = f"<h3>{ic('settings')} Настройки</h3><table compact>{''.join(table)}</table>{note}"
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 @router.message(Command("settings"))
@@ -87,15 +84,14 @@ async def cmd_settings(message: Message) -> None:
     if not user:
         return
     text, keyboard = await settings_view(user.id, user.first_name)
-    await message.answer(text, reply_markup=keyboard)
+    await rich.answer(message, text, keyboard)
 
 
 @router.callback_query(F.data == "settings:menu")
 async def callback_settings_menu(callback: CallbackQuery) -> None:
     await callback.answer()
     text, keyboard = await settings_view(callback.from_user.id, callback.from_user.first_name)
-    if isinstance(callback.message, Message):
-        await callback.message.edit_text(text, reply_markup=keyboard)
+    await rich.show(callback, text, keyboard)
 
 
 # ─── Выход из группы (#157) ───
@@ -112,18 +108,21 @@ async def callback_leave_ask(callback: CallbackQuery) -> None:
     warn = ""
     if mine[1] == "starosta":
         warn = (
-            "\n\nВы староста. Роль перейдёт заместителю, если он есть; "
-            "иначе нового старосту назначит модератор."
+            "<p><b>Вы староста.</b> Роль перейдёт заместителю, если он есть; "
+            "иначе нового старосту назначит модератор.</p>"
         )
-    await callback.message.edit_text(
-        f"Выйти из группы <b>{escape(code)}</b>?\n\n"
-        "Пропадут ваши отметки заданий, прогресс по предметам и правки пар этой группы. "
-        "Личные события останутся. Вернуться можно, но заново через заявку старосте."
+    await rich.show(
+        callback,
+        f"<h3>{ic('leave')} Выйти из {escape(code)}?</h3>"
+        "<p>Пропадут ваши отметки заданий, прогресс по предметам и правки пар этой группы. "
+        "Личные события останутся. Вернуться можно, но заново через заявку старосте.</p>"
         f"{warn}",
-        reply_markup=InlineKeyboardMarkup(
+        InlineKeyboardMarkup(
             inline_keyboard=[
                 [
-                    InlineKeyboardButton(text="Да, выйти", callback_data=f"group:leave!:{code}"),
+                    button(
+                        "Да, выйти", "leave", callback_data=f"group:leave!:{code}", style="danger"
+                    ),
                     InlineKeyboardButton(text="Отмена", callback_data="settings:menu"),
                 ]
             ]
@@ -152,12 +151,13 @@ async def callback_leave_confirm(callback: CallbackQuery) -> None:
         return
     await callback.answer("Вы вышли из группы")
     if isinstance(callback.message, Message):
-        await callback.message.edit_text(
-            f"Вы вышли из группы <b>{escape(code)}</b>.\n\n"
-            "Чтобы вступить в другую — /settings → «Указать группу».",
-            reply_markup=InlineKeyboardMarkup(
+        await rich.show(
+            callback,
+            f"<p>Вы вышли из группы <b>{escape(code)}</b>.</p>"
+            "<p>Чтобы вступить в другую — /settings → «Указать группу».</p>",
+            InlineKeyboardMarkup(
                 inline_keyboard=[
-                    [InlineKeyboardButton(text="📚 Указать группу", callback_data="settings:group")]
+                    [button("Указать группу", "group", callback_data="settings:group")]
                 ]
             ),
         )

@@ -405,7 +405,10 @@ export function AssignmentsPage() {
   const [userVotes, setUserVotes] = useState<Record<string, 'up' | 'down' | null>>({})
 
   // Detail modal
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // ?task=<id> — открыть задание сразу (кнопка «Открыть на сайте» из бота)
+  const [selectedId, setSelectedId] = useState<string | null>(
+    () => new URLSearchParams(window.location.search).get('task'),
+  )
   // Карточку берём из свежего списка по id задания: после смены статуса или балла
   // она не устаревает (id задачи без статуса генерируется заново на каждый запрос)
   const selectedTask = useMemo<Task | null>(() => {
