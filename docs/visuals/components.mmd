@@ -23,7 +23,7 @@ flowchart LR
     %% ── Backend ──
     subgraph BE["Backend · один процесс Python"]
         subgraph API["API-слой · FastAPI /api/v1"]
-            ROUTES["routes<br/>auth, users, groups, schedule,<br/>subjects, tasks, assignments, queues,<br/>semesters, notifications, support,<br/>moderation, dashboard, health"]
+            ROUTES["routes<br/>auth: Telegram, VK; users, groups, schedule,<br/>subjects, tasks, assignments, queues,<br/>semesters, notifications, support,<br/>moderation, dashboard, health"]
             DEPS["deps + middleware<br/>JWT, роли, rate limit, аудит"]
         end
         subgraph CORE["Бизнес-логика · core"]
@@ -35,7 +35,7 @@ flowchart LR
             BOT["Telegram-бот<br/>aiogram 3, polling<br/>handlers: start, schedule,<br/>queue, settings, guide"]
             NOTIFIER["notifier<br/>отправка уведомлений"]
             SCHED["APScheduler<br/>напоминания о парах, дайджест 20:00,<br/>утреннее расписание 7:30, дедлайны,<br/>синхронизация расписаний"]
-            VKAUTH["VK-авторизация"]
+            VKAUTH["VK ID-авторизация<br/>POST /auth/vk<br/>code + PKCE → токен → профиль"]
         end
         INTEG["integrations<br/>парсер расписания rasp.dmami.ru"]
     end
@@ -47,7 +47,7 @@ flowchart LR
     %% ── Внешние сервисы ──
     subgraph EXT["Внешние сервисы"]
         TGAPI["Telegram Bot API"]
-        VKID["VK ID<br/>id.vk.ru"]
+        VKID["VK ID<br/>id.vk.ru, OAuth 2.1"]
         RASP["Расписание Политеха<br/>rasp.dmami.ru"]
     end
 
@@ -67,7 +67,8 @@ flowchart LR
     SERVICES --> REDIS
     SERVICES --> INTEG -->|HTTP| RASP
     SERVICES --> NOTIFIER
-    ROUTES --> VKAUTH -->|проверка| VKID
+    ROUTES -->|/auth/vk| VKAUTH -->|обмен code, user_info| VKID
+    BROWSER -.->|вход через VK ID, редирект<br/>на сайте ещё нет кнопки| VKID
 
     BOT -->|long polling| TGAPI
     BOT --> SERVICES
