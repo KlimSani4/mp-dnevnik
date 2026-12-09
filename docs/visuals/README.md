@@ -1,11 +1,15 @@
 # Диаграммы
 
-Исходники диаграмм в коде. Рендер: GitHub, [mermaid.live](https://mermaid.live) или `npx @mermaid-js/mermaid-cli -i <файл> -o <файл>.svg`.
+Исходники диаграмм в коде.
+
+- `.mmd` — Mermaid: рендерит GitHub, [mermaid.live](https://mermaid.live) или `npx @mermaid-js/mermaid-cli -i <файл> -o <файл>.svg`.
+- `.puml` — PlantUML: [plantuml.com/plantuml](https://www.plantuml.com/plantuml), плагин PlantUML в IDE или `java -jar plantuml.jar -tsvg <файл>`.
 
 | Файл | Что |
 |---|---|
 | `db-er.mmd` | Схема БД (ER): все таблицы, ключи и связи по моделям SQLAlchemy после миграции 015 |
 | `components.mmd` | Диаграмма компонентов: клиенты, периметр, фронтенд, слои бэкенда, хранилища и внешние сервисы |
+| `use-cases.puml` | Диаграмма вариантов использования (UML): роли пользователей, системные и внешние акторы |
 
 Обозначения в `db-er.mmd`:
 - `PK`, `FK`, `UK` — первичный, внешний ключ, участвует в уникальном ограничении;

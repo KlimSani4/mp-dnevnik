@@ -1,0 +1,102 @@
+@startuml use-cases
+' Диаграмма вариантов использования Nexora
+left to right direction
+skinparam shadowing false
+skinparam defaultFontName "Arial"
+skinparam actorStyle awesome
+skinparam packageStyle rectangle
+skinparam usecase {
+  BackgroundColor #F8FAFC
+  BorderColor #475569
+}
+skinparam rectangle {
+  BorderColor #94A3B8
+}
+
+' ── Пользователи ──
+actor "Гость" as Guest
+actor "Студент" as Student
+actor "Помощник /\nзаместитель старосты" as Assistant
+actor "Староста" as Starosta
+actor "Преподаватель" as Teacher
+actor "Модератор\nплатформы" as Moderator
+
+Guest <|-- Student
+Student <|-- Assistant
+Assistant <|-- Starosta
+Student <|-- Teacher
+
+rectangle "Nexora" {
+  usecase "Войти" as Login
+  usecase "через Telegram-бота\n(с подтверждением)" as LoginTG
+  usecase "через VK ID\n(в разработке)" as LoginVK
+  usecase "в Telegram Mini App" as LoginMini
+  usecase "Дать согласие\nна обработку данных" as Consent
+
+  usecase "Управлять профилем:\nнастройки, уведомления,\nвыгрузка и удаление данных" as Profile
+  usecase "Создать группу, вступить,\nсменить или покинуть" as Group
+  usecase "Смотреть расписание,\nизменить пару, экспорт в ICS" as Schedule
+  usecase "Вести задания:\nсоздать, отметить, проголосовать" as Tasks
+  usecase "Смотреть предметы и прогресс,\nпредложить материал" as Subjects
+  usecase "Участвовать в очереди:\nзаписаться, пропустить,\nобменяться, выйти" as QueueJoin
+  usecase "Получать уведомления\nв Telegram" as Notify
+  usecase "Написать в поддержку,\nподать заявку преподавателя" as Support
+
+  usecase "Вести очередь: открыть, начать,\nотметить сдачу, закрыть, удалить" as QueueHost
+  usecase "Одобрять материалы,\nнастраивать предметы" as SubjAdmin
+  usecase "Управлять участниками:\nподтвердить, назначить роль,\nприглашение" as Members
+
+  usecase "Обрабатывать обращения\nи заявки преподавателей" as ModSupport
+  usecase "Смотреть статистику\nи журнал аудита" as Audit
+
+  usecase "Синхронизировать\nрасписание" as Sync
+  usecase "Рассылать напоминания\nи дайджест" as Digest
+}
+
+' ── Системные и внешние акторы ──
+actor "Планировщик" as Scheduler <<система>>
+actor "Telegram" as TG <<внешняя система>>
+actor "VK ID" as VK <<внешняя система>>
+actor "rasp.dmami.ru" as Rasp <<внешняя система>>
+
+' ── Пользователи → варианты ──
+Guest --> Login
+
+Student --> Profile
+Student --> Group
+Student --> Schedule
+Student --> Tasks
+Student --> Subjects
+Student --> QueueJoin
+Student --> Support
+Student --> Notify
+
+Assistant --> QueueHost
+Assistant --> SubjAdmin
+
+Starosta --> Members
+
+Moderator --> ModSupport
+Moderator --> Audit
+
+' ── Вход ──
+LoginTG -up-|> Login
+LoginVK -up-|> Login
+LoginMini -up-|> Login
+Login ..> Consent : <<include>>
+
+' ── Зависимости вариантов ──
+Group ..> Sync : <<include>>
+QueueHost ..> Notify : <<include>>
+QueueHost ..> Tasks : <<include>>
+Digest ..> Notify : <<include>>
+
+' ── Система и внешние ──
+Scheduler --> Sync
+Scheduler --> Digest
+LoginTG --> TG
+LoginMini --> TG
+Notify --> TG
+LoginVK --> VK
+Sync --> Rasp
+@enduml
