@@ -77,6 +77,7 @@ async def create_override(
     schedule_service = ScheduleService(db)
     override = await schedule_service.create_override(
         data.entry_id,
+        group_code=data.group_code,
         scope=data.scope,
         override_type=data.override_type,
         value=data.value,

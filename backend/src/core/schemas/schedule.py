@@ -54,7 +54,8 @@ class SubjectResponse(SubjectBase):
 class ScheduleEntryBase(BaseModel):
     """Base schedule entry schema."""
 
-    weekday: int = Field(..., ge=1, le=6)
+    # Пары — пн–сб; своё событие бывает и в воскресенье
+    weekday: int = Field(..., ge=1, le=7)
     pair_number: int = Field(..., ge=1, le=7)
     start_time: time
     end_time: time
@@ -123,9 +124,14 @@ class OverrideBase(BaseModel):
 
 
 class OverrideCreate(OverrideBase):
-    """Override creation schema."""
+    """Override creation schema.
 
-    entry_id: uuid.UUID
+    Своё событие (ADD) можно добавить в любой день, даже без пар: тогда вместо entry_id
+    передаётся group_code, и событие привязывается к любой паре группы.
+    """
+
+    entry_id: uuid.UUID | None = None
+    group_code: str | None = None
 
 
 class OverrideResponse(OverrideBase):

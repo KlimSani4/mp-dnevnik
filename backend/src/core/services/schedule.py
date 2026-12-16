@@ -15,7 +15,13 @@ if TYPE_CHECKING:
     from redis.asyncio import Redis as _Redis
 
 from src.core.academic import AcademicTerm, term_for
-from src.core.models.schedule import OverrideScope, OverrideType, ScheduleOverride, Subject
+from src.core.models.schedule import (
+    OverrideScope,
+    OverrideType,
+    ScheduleEntry,
+    ScheduleOverride,
+    Subject,
+)
 from src.core.repositories.group import GroupRepository, StudentRepository
 from src.core.repositories.schedule import (
     ScheduleEntryRepository,
@@ -31,7 +37,12 @@ from src.core.schemas.schedule import (
 from src.core.session import has_session_marker, normalize_session_item
 from src.core.subgroups import split_subgroup
 from src.integrations.rasp_parser import fetch_group_schedule, fetch_session_schedule
-from src.shared.exceptions import AuthorizationError, NotFoundError
+from src.shared.exceptions import (
+    AuthorizationError,
+    ConflictError,
+    NotFoundError,
+    ValidationError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -215,7 +226,7 @@ class ScheduleService:
             id=override.id,
             group_id=override.entry_id,  # placeholder — entry_id is the anchor entry
             subject_id=override.id,
-            weekday=override.date.isoweekday() if override.date else 0,
+            weekday=override.date.isoweekday() if override.date else 1,
             pair_number=pair_number,
             start_time=start,
             end_time=end,
@@ -517,8 +528,9 @@ class ScheduleService:
 
     async def create_override(
         self,
-        entry_id: uuid.UUID,
+        entry_id: uuid.UUID | None,
         *,
+        group_code: str | None = None,
         scope: OverrideScope,
         override_type: OverrideType,
         value: str | None = None,
@@ -530,7 +542,10 @@ class ScheduleService:
         (`student_id`): по нему оно отбирается при чтении расписания.
         Групповое (GROUP) хранится без студента и видно всей группе.
         """
-        entry = await self.entry_repo.get(entry_id)
+        if entry_id is not None:
+            entry = await self.entry_repo.get(entry_id)
+        else:
+            entry = await self._event_anchor(group_code, override_type)
         if not entry:
             raise NotFoundError("Schedule entry not found")
 
@@ -548,7 +563,7 @@ class ScheduleService:
             student_id = group_student.id
 
         override = await self.override_repo.create(
-            entry_id=entry_id,
+            entry_id=entry.id,
             scope=scope,
             override_type=override_type,
             value=value,
@@ -559,6 +574,30 @@ class ScheduleService:
 
         await self.session.commit()
         return override
+
+    async def _event_anchor(
+        self, group_code: str | None, override_type: OverrideType
+    ) -> ScheduleEntry | None:
+        """Пара группы, к которой привязать своё событие в день без пар.
+
+        Событие хранится как ADD-переопределение пары, но показывается по своей дате,
+        а не по дню недели пары. Поэтому подходит любая обычная пара группы — так свои
+        планы можно добавить в выходной или в день без занятий.
+        """
+        if override_type != OverrideType.ADD:
+            raise ValidationError("entry_id is required")
+        if not group_code:
+            raise ValidationError("entry_id or group_code is required")
+        group = await self.group_repo.get_by_code(group_code)
+        if not group:
+            raise NotFoundError(f"Group {group_code} not found")
+        entries = await self.entry_repo.get_group_schedule(group.id)
+        anchor = next((e for e in entries if not has_session_marker(e)), None)
+        if anchor is None and entries:
+            anchor = entries[0]
+        if anchor is None:
+            raise ConflictError("У группы ещё нет расписания")
+        return anchor
 
     async def get_user_overrides(self, user_id: uuid.UUID) -> list[ScheduleOverride]:
         """Get all overrides created by a user."""

@@ -48,7 +48,10 @@ export interface ScheduleParams {
 }
 
 export interface OverrideCreateRequest {
-  entry_id: string
+  /** Пара, к которой относится изменение. Для своего события в день без пар — не нужна */
+  entry_id?: string
+  /** Группа: своё событие в любой день привязывается к ней, если нет entry_id */
+  group_code?: string
   scope: OverrideScope
   override_type: OverrideType
   value?: string | null

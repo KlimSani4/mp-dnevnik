@@ -388,12 +388,13 @@ function useIsMobile(): boolean {
 interface AddEventModalProps {
   date: string
   onClose: () => void
-  /** The non-custom, non-session entry used to attach the ADD override. */
-  anchorEntryId: string
+  /** Пара этого дня, к которой привязать событие. Нет пар — событие привяжется к группе */
+  anchorEntryId?: string
 }
 
 function AddEventModal({ date, onClose, anchorEntryId }: AddEventModalProps) {
   const createOverride = useCreateScheduleOverride()
+  const { groupCode } = useGroupContext()
   const { t } = useT()
 
   const [subject, setSubject] = useState('')
@@ -424,7 +425,7 @@ function AddEventModal({ date, onClose, anchorEntryId }: AddEventModalProps) {
     }
 
     await createOverride.mutateAsync({
-      entry_id: anchorEntryId,
+      ...(anchorEntryId ? { entry_id: anchorEntryId } : { group_code: groupCode ?? undefined }),
       scope,
       override_type: 'add',
       value: JSON.stringify(payload),
@@ -650,6 +651,7 @@ function DailyClassCard({
   const { t } = useT()
   const skipOverride = useCreateScheduleOverride()
   const createOverride = useCreateScheduleOverride()
+  const { groupCode } = useGroupContext()
 
   const type = getClassType(entry)
   const config = classTypeConfig[type]
@@ -683,7 +685,7 @@ function DailyClassCard({
       lesson_type: entry.lesson_type ?? undefined,
     }
     await createOverride.mutateAsync({
-      entry_id: anchorEntryId,
+      ...(anchorEntryId ? { entry_id: anchorEntryId } : { group_code: groupCode ?? undefined }),
       scope: 'group',
       override_type: 'add',
       value: JSON.stringify(payload),
@@ -1078,28 +1080,26 @@ function DailyView({
               <DailyClassCard
                 entry={entry}
                 targetDate={targetDateStr}
-                anchorEntryId={anchorEntryId || (isCustomEvent(entry) ? entry.id : '')}
+                anchorEntryId={anchorEntryId}
               />
             </div>
           ))}
         </div>
       )}
 
-      {/* Add event button */}
-      {anchorEntryId && (
-        <div className="mt-4 flex justify-center">
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={<Icon name="plus" size={16} />}
-            onClick={() => setShowAddModal(true)}
-          >
-            {t('schedule.addEvent')}
-          </Button>
-        </div>
-      )}
+      {/* Add event button — в любой день, даже без пар */}
+      <div className="mt-4 flex justify-center">
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={<Icon name="plus" size={16} />}
+          onClick={() => setShowAddModal(true)}
+        >
+          {t('schedule.addEvent')}
+        </Button>
+      </div>
 
-      {showAddModal && anchorEntryId && (
+      {showAddModal && (
         <AddEventModal
           date={targetDateStr}
           anchorEntryId={anchorEntryId}
@@ -1167,9 +1167,8 @@ function WeeklyView({
   const [addModalAnchorId, setAddModalAnchorId] = useState<string>('')
 
   function openAddModal(dateStr: string, dayEntries: ScheduleEntry[]) {
-    const anchor = dayEntries.find(canAnchorEvent)?.id ?? ''
-    if (!anchor) return
-    setAddModalAnchorId(anchor)
+    // Нет пар в этот день — событие привяжется к группе (сервер найдёт пару сам)
+    setAddModalAnchorId(dayEntries.find(canAnchorEvent)?.id ?? '')
     setAddModalForDate(dateStr)
   }
 
@@ -1310,7 +1309,6 @@ function WeeklyView({
             <tr className="border-t border-surface-100 dark:border-surface-800">
               <td className="p-2" />
               {weekData.map((day) => {
-                const anchorExists = day.entries.some(canAnchorEvent)
                 const current = isToday(parse(day.schedule_date, 'yyyy-MM-dd', new Date()))
                 return (
                   <td
@@ -1318,16 +1316,14 @@ function WeeklyView({
                     className="p-1 border-l border-surface-200/70 dark:border-surface-700/70"
                     style={current ? { backgroundColor: 'rgba(59,130,246,.06)' } : undefined}
                   >
-                    {anchorExists && (
-                      <button
-                        onClick={() => openAddModal(day.schedule_date, day.entries)}
-                        title={t('schedule.addEvent')}
-                        className="w-full py-1 rounded-lg text-xs text-surface-400 dark:text-surface-600 hover:text-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-colors flex items-center justify-center gap-1"
-                      >
-                        <Icon name="plus" size={12} />
-                        <span>{t('common.add')}</span>
-                      </button>
-                    )}
+                    <button
+                      onClick={() => openAddModal(day.schedule_date, day.entries)}
+                      title={t('schedule.addEvent')}
+                      className="w-full py-1 rounded-lg text-xs text-surface-400 dark:text-surface-600 hover:text-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 transition-colors flex items-center justify-center gap-1"
+                    >
+                      <Icon name="plus" size={12} />
+                      <span>{t('common.add')}</span>
+                    </button>
                   </td>
                 )
               })}
@@ -1336,7 +1332,7 @@ function WeeklyView({
         </table>
       </div>
 
-      {addModalForDate && addModalAnchorId && (
+      {addModalForDate && (
         <AddEventModal
           date={addModalForDate}
           anchorEntryId={addModalAnchorId}
