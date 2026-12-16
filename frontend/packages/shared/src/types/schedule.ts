@@ -33,6 +33,32 @@ export interface ScheduleEntry {
   week_parity: WeekParity
   subject: Subject
   overrides?: ScheduleOverride[]
+  /** Староста отменил пару для группы (#41) */
+  is_cancelled?: boolean
+  /** Что изменилось в этой паре в этот день (#41) */
+  change?: ScheduleChangeBrief | null
+}
+
+export type ScheduleChangeKind = 'added' | 'removed' | 'cancelled' | 'moved' | 'changed'
+
+export interface ScheduleChangeBrief {
+  kind: ScheduleChangeKind
+  /** Готовая строка: «Пн 21.12, 2 пара · Математика — отменена» */
+  text: string
+  before: Record<string, unknown>
+  after: Record<string, unknown>
+}
+
+/** Изменение расписания группы для предупреждения на главной (#41) */
+export interface ScheduleChange extends ScheduleChangeBrief {
+  id: string
+  entry_id: string | null
+  source: 'rasp' | 'starosta'
+  lesson_date: string
+  pair_number: number
+  start_time: string
+  subject: string
+  created_at: string
 }
 
 export interface DaySchedule {

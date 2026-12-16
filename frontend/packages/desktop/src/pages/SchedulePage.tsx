@@ -42,6 +42,10 @@ interface ScheduleEntry {
   week_parity: 'odd' | 'even' | null
   subject: { id: string; name: string; short_name: string | null; is_custom?: boolean }
   overrides?: ScheduleOverride[]
+  /** Староста отменил пару для группы (#41) */
+  is_cancelled?: boolean
+  /** Что изменилось в этой паре в этот день (#41) */
+  change?: { kind: string; text: string } | null
 }
 
 interface ScheduleOverride {
@@ -80,9 +84,26 @@ const WEEKDAY_NAMES_SHORT: MessageKey[] = ['wd.mon', 'wd.tue', 'wd.wed', 'wd.thu
 // ---------------------------------------------------------------------------
 
 function isCancelled(entry: ScheduleEntry): boolean {
+  if (entry.is_cancelled) return true
   if (entry.lesson_type === 'cancelled') return true
   if (entry.overrides?.some((o) => o.field === 'cancelled' || o.value === 'cancelled')) return true
   return false
+}
+
+/** Изменение пары, кроме отмены (у неё своя отметка) (#41) */
+function changeOf(entry: ScheduleEntry): { kind: string; text: string } | null {
+  return entry.change && entry.change.kind !== 'cancelled' ? entry.change : null
+}
+
+const CHANGE_LABEL: Record<string, MessageKey> = {
+  added: 'changes.added',
+  moved: 'changes.moved',
+  changed: 'changes.changed',
+}
+
+function changeTail(text: string): string {
+  const i = text.indexOf(' — ')
+  return i >= 0 ? text.slice(i + 3) : text
 }
 
 function isCustomEvent(entry: ScheduleEntry): boolean {
@@ -727,12 +748,25 @@ function DailyClassCard({
                 {t('schedule.cancelled')}
               </span>
             )}
+            {changeOf(entry) && (
+              <span
+                title={changeOf(entry)!.text}
+                className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+              >
+                {t(CHANGE_LABEL[changeOf(entry)!.kind] ?? 'changes.changed')}
+              </span>
+            )}
             {custom && (
               <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300">
                 {t('schedule.mine')}
               </span>
             )}
           </div>
+          {changeOf(entry) && (
+            <div className="mb-1 text-xs text-amber-700 dark:text-amber-300">
+              {changeTail(changeOf(entry)!.text)}
+            </div>
+          )}
 
           <div className="flex items-center gap-2 text-sm text-surface-500 dark:text-surface-400">
             <Icon name="clock" size={14} />
@@ -887,6 +921,13 @@ function WeeklyClassCell({
           <span className="shrink-0 text-[9px] font-semibold px-1 py-0.5 rounded bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400">
             {t('schedule.cancelledShort')}
           </span>
+        )}
+        {changeOf(entry) && (
+          <span
+            title={changeOf(entry)!.text}
+            className="shrink-0 h-2 w-2 rounded-full bg-amber-500"
+            aria-label={t(CHANGE_LABEL[changeOf(entry)!.kind] ?? 'changes.changed')}
+          />
         )}
         {custom && (
           <span className="shrink-0 text-[9px] font-semibold px-1 py-0.5 rounded bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300">

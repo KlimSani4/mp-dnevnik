@@ -5,7 +5,17 @@ import { dateLocale, translate, translatePlural, useT, type MessageKey } from '.
 import { NoGroupState } from '../components/NoGroupState'
 import clsx from 'clsx'
 import { Card, Badge, ProgressBar, Button, Icon, Avatar } from '../components/ui'
-import { useCurrentUser, useTodaySchedule, useTasks, useUpdateTask, useGroupContext, useDashboard } from '@nexora/shared'
+import {
+  useCurrentUser,
+  useTodaySchedule,
+  useTasks,
+  useUpdateTask,
+  useGroupContext,
+  useDashboard,
+  useScheduleChanges,
+  type ScheduleChange,
+  type ScheduleChangeBrief,
+} from '@nexora/shared'
 
 // ────────────────────────────────────────────────────────
 // Types
@@ -24,6 +34,8 @@ interface ScheduleEntry {
   is_session?: boolean
   subject: { id: string; name: string; short_name?: string | null; is_custom?: boolean }
   link?: string
+  is_cancelled?: boolean
+  change?: ScheduleChangeBrief | null
 }
 
 interface Assignment {
@@ -173,6 +185,84 @@ function getSchedulePalette(entry: ScheduleEntry) {
   }
 }
 
+// ────────────────────────────────────────────────────────
+// Изменения расписания (#41)
+// ────────────────────────────────────────────────────────
+
+const CHANGE_LABEL: Record<ScheduleChangeBrief['kind'], MessageKey> = {
+  cancelled: 'changes.cancelled',
+  removed: 'changes.removed',
+  added: 'changes.added',
+  moved: 'changes.moved',
+  changed: 'changes.changed',
+}
+
+/** «Пн 21.12, 2 пара · Математика — ауд. …» → «ауд. …» */
+function changeTail(text: string): string {
+  const i = text.indexOf(' — ')
+  return i >= 0 ? text.slice(i + 3) : text
+}
+
+function ChangeBadge({ kind }: { kind: ScheduleChangeBrief['kind'] }) {
+  const { t } = useT()
+  const danger = kind === 'cancelled' || kind === 'removed'
+  return (
+    <span
+      className={clsx(
+        'shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase',
+        danger
+          ? 'bg-danger-100 text-danger-700 dark:bg-[#7f1d1d]/40 dark:text-[#fecaca]'
+          : 'bg-warning-100 text-[#92400e] dark:bg-[#78350f]/40 dark:text-[#fde68a]',
+      )}
+    >
+      {t(CHANGE_LABEL[kind])}
+    </span>
+  )
+}
+
+function ScheduleChangesBanner({ changes }: { changes: ScheduleChange[] }) {
+  const { t } = useT()
+  if (changes.length === 0) return null
+  const shown = changes.slice(0, 5)
+  const rest = changes.length - shown.length
+  return (
+    <Card className="mb-6 !border-warning-500/40 !bg-warning-50 dark:!border-[#78350f] dark:!bg-[#451a03]/30">
+      <div className="flex items-start gap-3">
+        <div className="w-9 h-9 rounded-lg bg-warning-100 dark:bg-[#78350f]/50 text-warning-600 dark:text-[#fcd34d] flex items-center justify-center shrink-0">
+          <Icon name="alert-triangle" size={18} />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-surface-900 dark:text-surface-50">
+              {t('changes.title')}
+            </h2>
+            <Link
+              to="/schedule"
+              className="text-xs text-primary-500 hover:text-primary-600 font-medium flex items-center gap-1 shrink-0"
+            >
+              {t('changes.open')}
+              <Icon name="chevron-right" size={14} />
+            </Link>
+          </div>
+          <ul className="mt-2 space-y-1.5">
+            {shown.map((c) => (
+              <li key={c.id} className="flex items-start gap-2 text-sm text-surface-700 dark:text-surface-200">
+                <ChangeBadge kind={c.kind} />
+                <span className="min-w-0">{c.text}</span>
+              </li>
+            ))}
+          </ul>
+          {rest > 0 && (
+            <p className="mt-1.5 text-xs text-surface-500 dark:text-surface-400">
+              {t('changes.more', { n: rest })}
+            </p>
+          )}
+        </div>
+      </div>
+    </Card>
+  )
+}
+
 function ScheduleCard({ entry }: { entry: ScheduleEntry }) {
   const { t } = useT()
   const config = lessonTypeConfig[entry.lesson_type]
@@ -190,7 +280,8 @@ function ScheduleCard({ entry }: { entry: ScheduleEntry }) {
       className={clsx(
         'relative overflow-hidden rounded-xl border after:content-[\'\'] after:absolute after:inset-[3px] after:rounded-[10px] after:border after:pointer-events-none transition-all duration-200',
         palette.card,
-        isActive && 'shadow-md shadow-primary-500/20',
+        isActive && !entry.is_cancelled && 'shadow-md shadow-primary-500/20',
+        entry.is_cancelled && 'opacity-60',
       )}
     >
       <div className="flex items-start gap-3">
@@ -204,9 +295,14 @@ function ScheduleCard({ entry }: { entry: ScheduleEntry }) {
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span className={`font-semibold ${palette.title} truncate`}>
+            <span
+              className={clsx(`font-semibold ${palette.title} truncate`, entry.is_cancelled && 'line-through')}
+            >
               {entry.subject.name}
             </span>
+            {(entry.is_cancelled || entry.change) && (
+              <ChangeBadge kind={entry.is_cancelled ? 'cancelled' : entry.change!.kind} />
+            )}
             {entry.is_session && (
               <span className="shrink-0 rounded bg-[#ffe4e6] px-1.5 py-0.5 text-[9px] font-semibold text-[#9f1239] dark:bg-[#881337]/40 dark:text-[#fecdd3]">
                 {t('home.session')}
@@ -241,6 +337,11 @@ function ScheduleCard({ entry }: { entry: ScheduleEntry }) {
             <div className="flex items-center gap-2 mt-2 text-sm text-surface-500 dark:text-surface-400">
               <Avatar name={entry.teacher} size="xs" />
               <span className="truncate">{entry.teacher}</span>
+            </div>
+          )}
+          {entry.change && entry.change.kind !== 'cancelled' && (
+            <div className="mt-2 text-xs text-warning-600 dark:text-[#fcd34d]">
+              {changeTail(entry.change.text)}
             </div>
           )}
 
@@ -469,6 +570,7 @@ export function HomePage() {
   const { groupId, groupCode, isLoading: groupLoading } = useGroupContext()
   const currentUserQuery = useCurrentUser()
   const todayScheduleQuery = useTodaySchedule(groupCode ?? undefined)
+  const changesQuery = useScheduleChanges(groupCode ?? undefined)
   const tasksQuery = useTasks({ group_id: groupId ?? '' })
   const dashboardQuery = useDashboard(
     groupId && groupCode ? { group_id: groupId, group_code: groupCode } : undefined
@@ -508,6 +610,8 @@ export function HomePage() {
       is_session: entry.is_session,
       subject: entry.subject,
       link,
+      is_cancelled: entry.is_cancelled,
+      change: entry.change,
     }
   }
 
@@ -614,6 +718,8 @@ export function HomePage() {
           {getPairCountText(pairCount)} &middot; {todayFormatted}
         </p>
       </div>
+
+      <ScheduleChangesBanner changes={changesQuery.data ?? []} />
 
       {/* ─── Desktop: 3-column grid ─── */}
       <div className="hidden md:grid grid-cols-3 gap-6 items-start">

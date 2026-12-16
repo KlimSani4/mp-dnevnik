@@ -41,6 +41,18 @@ export function useDaySchedule(date: string, groupCode?: string) {
   })
 }
 
+/** Изменения расписания группы на ближайшие дни (#41) */
+export function useScheduleChanges(groupCode?: string, days = 7) {
+  const api = useApi()
+
+  return useQuery({
+    queryKey: ['schedule', 'changes', groupCode, days],
+    queryFn: () => api.schedule.getChanges(groupCode ?? '', days),
+    enabled: !!groupCode,
+    staleTime: 1000 * 60 * 5,
+  })
+}
+
 export function useCreateScheduleOverride() {
   const api = useApi()
   const queryClient = useQueryClient()

@@ -7,6 +7,7 @@ export {
   useCreateScheduleOverride,
   useDeleteScheduleOverride,
   useMyScheduleOverrides,
+  useScheduleChanges,
 } from './useSchedule'
 export {
   useAssignments,

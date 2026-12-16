@@ -23,6 +23,7 @@ import type {
   ScheduleParams,
   OverrideCreateRequest,
   ScheduleOverrideResponse,
+  ScheduleChange,
   Assignment,
   AssignmentCreateRequest,
   AssignmentUpdateRequest,
@@ -197,6 +198,9 @@ export function createScheduleApi(client: ApiClient) {
     },
     getMyOverrides() {
       return client.get<ScheduleOverrideResponse[]>('/schedule/overrides/my')
+    },
+    getChanges(group: string, days = 7) {
+      return client.get<ScheduleChange[]>('/schedule/changes', { group, days })
     },
   }
 }
