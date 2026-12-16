@@ -1,3 +1,4 @@
+
 """Выгрузка на несколько недель: те же занятия, что по дням, но фиксированное число запросов.
 !!!! Тесты не требуют БД: репозитории заменены памятью, а фильтры повторяют условия SQL
 из `ScheduleOverrideRepository`. !!!!
@@ -11,6 +12,7 @@ import uuid
 from datetime import UTC, date, datetime, time
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -234,6 +236,9 @@ def build_service() -> tuple[ScheduleService, dict[str, int]]:
     service.student_repo = FakeStudentRepo(calls)
     service.entry_repo = FakeEntryRepo(entries, calls)
     service.override_repo = FakeOverrideRepo(overrides, calls)
+    service.change_repo = AsyncMock()
+    service.change_repo.between.return_value = {}
+    service.change_repo.record.return_value = None
     return service, calls
 
 
@@ -277,7 +282,8 @@ def test_range_has_exam_and_respects_overrides() -> None:
 
     exam_day = by_date[date(2026, 10, 17)]
     assert [e.lesson_type for e in exam_day.entries] == ["Экзамен"]
-    assert by_date[date(2026, 10, 15)].entries == []  # четверг отменён группой
+    # четверг отменён группой: пара видна зачёркнутой, в календарь не попадает (#41)
+    assert [e.is_cancelled for e in by_date[date(2026, 10, 15)].entries] == [True]
     assert by_date[date(2026, 10, 22)].entries != []  # другой четверг остался
     assert by_date[date(2026, 10, 16)].entries == []  # пятница отменена лично студентом
     monday = by_date[date(2026, 10, 12)].entries

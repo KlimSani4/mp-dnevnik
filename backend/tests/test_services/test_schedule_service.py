@@ -20,6 +20,7 @@ from src.shared.exceptions import AuthorizationError, NotFoundError
 # Helpers
 # ---------------------------------------------------------------------------
 
+
 def _uuid() -> uuid.UUID:
     return uuid.uuid4()
 
@@ -70,7 +71,9 @@ def _make_entry(group: Group, subject: Subject, weekday: int = 1) -> ScheduleEnt
     return e
 
 
-def _make_student(user_id: uuid.UUID, group_id: uuid.UUID, role: StudentRole = StudentRole.STUDENT) -> Student:
+def _make_student(
+    user_id: uuid.UUID, group_id: uuid.UUID, role: StudentRole = StudentRole.STUDENT
+) -> Student:
     s = Student()
     s.id = _uuid()
     s.user_id = user_id
@@ -89,12 +92,16 @@ def _make_service(session: MagicMock, redis: MagicMock | None = None) -> Schedul
     svc.subject_repo = AsyncMock()
     svc.entry_repo = AsyncMock()
     svc.override_repo = AsyncMock()
+    svc.change_repo = AsyncMock()
+    svc.change_repo.between.return_value = {}
+    svc.change_repo.record.return_value = None
     return svc
 
 
 # ---------------------------------------------------------------------------
 # import_schedule
 # ---------------------------------------------------------------------------
+
 
 class TestImportSchedule:
     @pytest.mark.asyncio
@@ -150,15 +157,18 @@ class TestImportSchedule:
         svc.subject_repo.get_or_create = AsyncMock(return_value=subject)
         svc.entry_repo.create = AsyncMock()
 
-        await svc.import_schedule("231-329", [
-            {
-                "subject": "Математика",
-                "weekday": 1,
-                "pair_number": 1,
-                "start_time": "09:00:00",
-                "end_time": "10:30:00",
-            }
-        ])
+        await svc.import_schedule(
+            "231-329",
+            [
+                {
+                    "subject": "Математика",
+                    "weekday": 1,
+                    "pair_number": 1,
+                    "start_time": "09:00:00",
+                    "end_time": "10:30:00",
+                }
+            ],
+        )
 
         redis.delete.assert_awaited_once_with("schedule:231-329")
 
@@ -211,6 +221,7 @@ class TestImportSchedule:
 # ---------------------------------------------------------------------------
 # get_day_schedule
 # ---------------------------------------------------------------------------
+
 
 class TestGetDaySchedule:
     @pytest.mark.asyncio
@@ -321,6 +332,7 @@ class TestGetDaySchedule:
 # get_week_schedule
 # ---------------------------------------------------------------------------
 
+
 class TestGetWeekSchedule:
     @staticmethod
     def _service(entries: list[ScheduleEntry], group: Group) -> ScheduleService:
@@ -422,6 +434,7 @@ class TestGetWeekSchedule:
 # ---------------------------------------------------------------------------
 # create_override
 # ---------------------------------------------------------------------------
+
 
 class TestCreateOverride:
     @pytest.mark.asyncio

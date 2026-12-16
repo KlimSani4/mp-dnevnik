@@ -108,7 +108,7 @@ def _event_lines(day: date, entry: ScheduleEntryWithSubject, stamp: str) -> list
 
 def count_events(days: Iterable[DayScheduleResponse]) -> int:
     """Сколько занятий в расписании (чтобы не отдавать пустой файл)."""
-    return sum(len(day.entries) for day in days)
+    return sum(1 for day in days for e in day.entries if not getattr(e, "is_cancelled", False))
 
 
 def build_ics(
@@ -131,6 +131,10 @@ def build_ics(
     ]
     for day in days:
         for entry in day.entries:
+            if getattr(
+                entry, "is_cancelled", False
+            ):  # отменена старостой (#41) — в календарь не попадает
+                continue
             lines.extend(_event_lines(day.schedule_date, entry, stamp))
     lines.append("END:VCALENDAR")
 

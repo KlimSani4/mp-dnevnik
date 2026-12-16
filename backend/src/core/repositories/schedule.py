@@ -1,7 +1,10 @@
 """Schedule-related repositories."""
 
+from __future__ import annotations
+
 import uuid
-from datetime import date
+from datetime import date, datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,11 +13,15 @@ from sqlalchemy.orm import selectinload
 from src.core.models.schedule import (
     OverrideScope,
     OverrideType,
+    ScheduleChange,
     ScheduleEntry,
     ScheduleOverride,
     Subject,
 )
 from src.core.repositories.base import BaseRepository
+
+if TYPE_CHECKING:
+    from src.core.services.schedule_changes import Draft, Pending
 
 
 def entry_applies_on(entry: ScheduleEntry, day: date) -> bool:
@@ -363,3 +370,60 @@ def _visible_add(group_id: uuid.UUID, author_id: uuid.UUID | None) -> ColumnElem
             )
         )
     return or_(*visible)
+
+
+class ScheduleChangeRepository:
+    """Изменения расписания групп (#41)."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def between(
+        self, group_id: uuid.UUID, start: date, end: date, *, since: datetime
+    ) -> dict[tuple[uuid.UUID, date], ScheduleChange]:
+        """(пара, день) → последнее изменение этой пары в этот день."""
+        rows = (
+            await self.session.execute(
+                select(ScheduleChange)
+                .where(
+                    ScheduleChange.group_id == group_id,
+                    ScheduleChange.entry_id.is_not(None),
+                    ScheduleChange.lesson_date.between(start, end),
+                    ScheduleChange.created_at >= since,
+                )
+                .order_by(ScheduleChange.created_at)
+            )
+        ).scalars()
+        return {(c.entry_id, c.lesson_date): c for c in rows if c.entry_id}
+
+    async def feed(
+        self, group_id: uuid.UUID, start: date, end: date, *, since: datetime
+    ) -> list[ScheduleChange]:
+        """Все изменения на дни start..end, по порядку пар."""
+        return list(
+            (
+                await self.session.execute(
+                    select(ScheduleChange)
+                    .where(
+                        ScheduleChange.group_id == group_id,
+                        ScheduleChange.lesson_date.between(start, end),
+                        ScheduleChange.created_at >= since,
+                    )
+                    .order_by(ScheduleChange.lesson_date, ScheduleChange.pair_number)
+                )
+            ).scalars()
+        )
+
+    async def record(
+        self,
+        group_id: uuid.UUID,
+        drafts: list[Draft],
+        *,
+        source: str,
+        author_id: uuid.UUID | None = None,
+    ) -> Pending | None:
+        from src.core.services import schedule_changes
+
+        return await schedule_changes.record(
+            self.session, group_id, drafts, source=source, author_id=author_id
+        )

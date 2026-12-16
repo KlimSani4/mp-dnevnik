@@ -11,6 +11,7 @@ from src.core.schemas.schedule import (
     DayScheduleResponse,
     OverrideCreate,
     OverrideResponse,
+    ScheduleChangeResponse,
     ScheduleEntryWithSubject,
 )
 from src.core.services.schedule import ScheduleService
@@ -54,6 +55,16 @@ async def get_day_schedule(
         target_date,
         user_id=user.id if user else None,
     )
+
+
+@router.get("/changes", response_model=list[ScheduleChangeResponse])
+async def get_schedule_changes(
+    db: DBSession,
+    group: str = Query(..., description="Group code"),
+    days: int = Query(7, ge=1, le=14, description="Сколько дней вперёд, начиная с сегодня"),
+) -> list[ScheduleChangeResponse]:
+    """Изменения расписания группы на ближайшие дни (#41): отмены, переносы, новые пары."""
+    return await ScheduleService(db).get_changes(group, days)
 
 
 @router.get("/group/{code}", response_model=list[ScheduleEntryWithSubject])

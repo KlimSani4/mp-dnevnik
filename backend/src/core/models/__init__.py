@@ -22,6 +22,8 @@ from src.core.models.queue import (
 from src.core.models.schedule import (
     OverrideScope,
     OverrideType,
+    ScheduleChange,
+    ScheduleChangeKind,
     ScheduleEntry,
     ScheduleOverride,
     Subject,
@@ -66,6 +68,8 @@ __all__ = [
     "Subject",
     "ScheduleEntry",
     "ScheduleOverride",
+    "ScheduleChange",
+    "ScheduleChangeKind",
     "OverrideScope",
     "OverrideType",
     # Assignment

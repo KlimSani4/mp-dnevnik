@@ -61,6 +61,9 @@ def _service(existing: list[ScheduleEntry], subject: Subject) -> ScheduleService
     svc.subject_repo = AsyncMock()
     svc.subject_repo.get_or_create = AsyncMock(return_value=subject)
     svc.entry_repo = AsyncMock()
+    svc.change_repo = AsyncMock()
+    svc.change_repo.between.return_value = {}
+    svc.change_repo.record.return_value = None
     svc.entry_repo.get_group_schedule = AsyncMock(return_value=existing)
     return svc
 
@@ -200,5 +203,12 @@ def test_long_subject_is_shortened() -> None:
 def test_plural() -> None:
     forms = ("пара", "пары", "пар")
     assert [dd.plural(n, *forms) for n in (1, 2, 4, 5, 11, 21, 22, 25)] == [
-        "пара", "пары", "пары", "пар", "пар", "пара", "пары", "пар",
+        "пара",
+        "пары",
+        "пары",
+        "пар",
+        "пар",
+        "пара",
+        "пары",
+        "пар",
     ]

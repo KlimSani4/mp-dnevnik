@@ -84,6 +84,30 @@ class ScheduleEntryUpdate(BaseModel):
     external_link: str | None = None
 
 
+class ScheduleChangeBrief(BaseModel):
+    """Что изменилось в паре в этот день (#41): для отметки в расписании."""
+
+    kind: str
+    text: str = ""
+    before: dict[str, Any] = Field(default_factory=dict)
+    after: dict[str, Any] = Field(default_factory=dict)
+
+
+class ScheduleChangeResponse(ScheduleChangeBrief):
+    """Изменение расписания группы (#41): для предупреждения на главной."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    entry_id: uuid.UUID | None
+    source: str
+    lesson_date: date
+    pair_number: int
+    start_time: time
+    subject: str
+    created_at: datetime
+
+
 class ScheduleEntryResponse(ScheduleEntryBase):
     """Schedule entry response schema."""
 
@@ -100,6 +124,10 @@ class ScheduleEntryResponse(ScheduleEntryBase):
     updated_at: datetime
     # Занятие сессии (экзамен, консультация, зачёт) - для отдельной отметки в интерфейсе.
     is_session: bool = False
+    # Староста отменил пару для группы: показываем зачёркнутой, а не прячем (#41)
+    is_cancelled: bool = False
+    # Изменение этой пары в этот день (#41)
+    change: ScheduleChangeBrief | None = None
 
     @model_validator(mode="after")
     def _mark_session(self) -> Self:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import defaultdict
-from datetime import date, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
@@ -15,9 +15,16 @@ if TYPE_CHECKING:
     from redis.asyncio import Redis as _Redis
 
 from src.core.academic import AcademicTerm, term_for
-from src.core.models.schedule import OverrideScope, OverrideType, ScheduleOverride, Subject
+from src.core.models.schedule import (
+    OverrideScope,
+    OverrideType,
+    ScheduleChange,
+    ScheduleOverride,
+    Subject,
+)
 from src.core.repositories.group import GroupRepository, StudentRepository
 from src.core.repositories.schedule import (
+    ScheduleChangeRepository,
     ScheduleEntryRepository,
     ScheduleOverrideRepository,
     SubjectRepository,
@@ -25,15 +32,29 @@ from src.core.repositories.schedule import (
 )
 from src.core.schemas.schedule import (
     DayScheduleResponse,
+    ScheduleChangeBrief,
+    ScheduleChangeResponse,
     ScheduleEntryWithSubject,
     SubjectResponse,
 )
+from src.core.services import schedule_changes as changes
 from src.core.session import has_session_marker, normalize_session_item
 from src.core.subgroups import split_subgroup
 from src.integrations.rasp_parser import fetch_group_schedule, fetch_session_schedule
 from src.shared.exceptions import AuthorizationError, NotFoundError
 
 logger = logging.getLogger(__name__)
+
+
+def _hidden(overrides: list[ScheduleOverride]) -> bool:
+    """Пару не показываем: скрыта (SKIP) или отменена лично. Отмену старостой для группы
+    показываем зачёркнутой — студент должен увидеть, что пары не будет (#41)."""
+    return any(
+        o.override_type == OverrideType.SKIP
+        or (o.override_type == OverrideType.CANCEL and o.scope != OverrideScope.GROUP)
+        for o in overrides
+    )
+
 
 SCHEDULE_CACHE_TTL = 3600  # 1 hour
 
@@ -82,6 +103,7 @@ class ScheduleService:
         self.subject_repo = SubjectRepository(session)
         self.entry_repo = ScheduleEntryRepository(session)
         self.override_repo = ScheduleOverrideRepository(session)
+        self.change_repo = ScheduleChangeRepository(session)
         # Вариант по подгруппе → базовый предмет, чтобы отмечать семестр и у него
         self._parents: dict[uuid.UUID, Subject] = {}
 
@@ -126,6 +148,8 @@ class ScheduleService:
                     student_id = s.id
                     break
 
+        day_changes = await self._changes_between(group.id, target_date, target_date)
+
         # Apply overrides
         result_entries = []
         for entry in entries:
@@ -135,14 +159,11 @@ class ScheduleService:
                 student_id=student_id,
             )
 
-            # Check for cancellation or skip
-            is_cancelled = any(
-                o.override_type in (OverrideType.CANCEL, OverrideType.SKIP) for o in overrides
-            )
-            if is_cancelled:
+            if _hidden(overrides):
                 continue
-
-            result_entries.append(ScheduleEntryWithSubject.model_validate(entry))
+            result_entries.append(
+                self._present(entry, overrides, day_changes.get((entry.id, target_date)))
+            )
 
         # Include ADD overrides (custom events) as synthetic entries
         add_overrides = await self.override_repo.get_add_overrides_for_date(
@@ -232,6 +253,49 @@ class ScheduleService:
             subject=subject,
         )
 
+    async def _changes_between(
+        self, group_id: uuid.UUID, start: date, end: date
+    ) -> dict[tuple[uuid.UUID, date], ScheduleChange]:
+        """Свежие изменения пар группы за период: (пара, день) → последнее изменение."""
+        since = datetime.now(tz=UTC) - timedelta(days=changes.WINDOW_DAYS)
+        return await self.change_repo.between(group_id, start, end, since=since)
+
+    @staticmethod
+    def _present(
+        entry: Any, overrides: list[ScheduleOverride], change: ScheduleChange | None
+    ) -> ScheduleEntryWithSubject:
+        item = ScheduleEntryWithSubject.model_validate(entry)
+        if any(
+            o.override_type == OverrideType.CANCEL and o.scope == OverrideScope.GROUP
+            for o in overrides
+        ):
+            item.is_cancelled = True
+        if change is not None:
+            item.change = ScheduleChangeBrief(
+                kind=change.kind.value,
+                text=changes.describe(change),
+                before=change.before or {},
+                after=change.after or {},
+            )
+        return item
+
+    async def get_changes(self, group_code: str, days: int = 7) -> list[ScheduleChangeResponse]:
+        """Изменения на ближайшие дни — для предупреждения на главной (#41)."""
+        group = await self.group_repo.get_by_code(group_code)
+        if not group:
+            raise NotFoundError(f"Group {group_code} not found")
+        today = date.today()
+        since = datetime.now(tz=UTC) - timedelta(days=changes.WINDOW_DAYS)
+        rows = await self.change_repo.feed(
+            group.id, today, today + timedelta(days=days - 1), since=since
+        )
+        return [
+            ScheduleChangeResponse.model_validate(c).model_copy(
+                update={"text": changes.describe(c), "kind": c.kind.value}
+            )
+            for c in rows
+        ]
+
     async def get_group_schedule(
         self,
         group_code: str,
@@ -304,10 +368,15 @@ class ScheduleService:
         # периодом — пара в расписании и в уведомлениях дублировалась (#135).
         existing_entries = await self.entry_repo.get_group_schedule(group.id, with_subject=True)
         candidates: dict[tuple[int, int, str], list[Any]] = defaultdict(list)
+        # Как было до импорта — чтобы сообщить группе, что изменилось (#41)
+        before: dict[uuid.UUID, dict[str, Any]] = {}
         for e in existing_entries:
             if has_session_marker(e):
                 continue  # exams/consultations are managed by import_session_schedule
-            candidates[(e.weekday, e.pair_number, e.subject.name if e.subject else "")].append(e)
+            name = e.subject.name if e.subject else ""
+            candidates[(e.weekday, e.pair_number, name)].append(e)
+            before[e.id] = changes.snapshot(e, name)
+        after: dict[uuid.UUID, dict[str, Any]] = {}
 
         parsed: list[dict[str, Any]] = []
         for item in schedule_data:
@@ -369,13 +438,15 @@ class ScheduleService:
                 # Update in place — keep same ID
                 for name, value in fields.items():
                     setattr(existing, name, value)
+                entry = existing
             else:
-                await self.entry_repo.create(
+                entry = await self.entry_repo.create(
                     group_id=group.id,
                     weekday=item["weekday"],
                     pair_number=item["pair_number"],
                     **fields,
                 )
+            after[entry.id] = changes.snapshot(entry, item["subject"])
             count += 1
 
         # Записи, которых больше нет в источнике, и лишние дубли прошлых импортов
@@ -384,7 +455,14 @@ class ScheduleService:
                 if entry.id not in used:
                     await self.entry_repo.delete(entry)
 
+        # Первый импорт группы — это не изменение, о нём не сообщаем
+        pending = None
+        if before:
+            drafts = changes.diff_import(before, after, date.today())
+            pending = await self.change_repo.record(group.id, drafts, source="rasp")
+
         await self.session.commit()
+        changes.send_pending(pending)
 
         # Invalidate cache
         if self.redis:
@@ -557,7 +635,25 @@ class ScheduleService:
             student_id=student_id,
         )
 
+        # Изменение для всей группы — сообщить остальным (#41)
+        pending = None
+        if scope == OverrideScope.GROUP:
+            subject = await self.subject_repo.get(entry.subject_id)
+            draft = changes.override_draft(
+                entry,
+                subject.name if subject else "",
+                override_type.value,
+                value,
+                target_date,
+                date.today(),
+            )
+            if draft:
+                pending = await self.change_repo.record(
+                    entry.group_id, [draft], source="starosta", author_id=author_id
+                )
+
         await self.session.commit()
+        changes.send_pending(pending)
         return override
 
     async def get_user_overrides(self, user_id: uuid.UUID) -> list[ScheduleOverride]:
@@ -657,6 +753,7 @@ class ScheduleService:
             last_day,
             author_id=user_id,
         )
+        range_changes = await self._changes_between(group.id, monday, last_day)
 
         days: list[DayScheduleResponse] = []
         for week in range(weeks):
@@ -667,13 +764,15 @@ class ScheduleService:
                 for entry in entries:
                     if not entry_applies_on(entry, day):
                         continue
-                    is_cancelled = any(
-                        o.override_type in (OverrideType.CANCEL, OverrideType.SKIP)
+                    todays = [
+                        o
                         for o in overrides_by_entry.get(entry.id, [])
                         if o.date is None or o.date == day
-                    )
-                    if not is_cancelled:
-                        day_entries.append(ScheduleEntryWithSubject.model_validate(entry))
+                    ]
+                    if not _hidden(todays):
+                        day_entries.append(
+                            self._present(entry, todays, range_changes.get((entry.id, day)))
+                        )
 
                 for override in add_overrides:
                     if override.date is None or override.date == day:

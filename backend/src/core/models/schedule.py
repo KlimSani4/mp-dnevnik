@@ -2,10 +2,23 @@
 
 import enum
 import uuid
-from datetime import date, time
+from datetime import date, datetime, time
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Boolean, Date, Enum, ForeignKey, Index, Integer, String, Text, Time, text
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    Time,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -170,4 +183,46 @@ class ScheduleOverride(Base, UUIDMixin, TimestampMixin):
     student: Mapped["Student | None"] = relationship(
         "Student",
         back_populates="schedule_overrides",
+    )
+
+
+class ScheduleChangeKind(enum.StrEnum):
+    """Что произошло с парой (#41)."""
+
+    ADDED = "added"  # новая пара
+    REMOVED = "removed"  # пару убрали из расписания вуза
+    CANCELLED = "cancelled"  # староста отменил пару
+    MOVED = "moved"  # перенесли на другой день или пару
+    CHANGED = "changed"  # другое время, аудитория, преподаватель или формат
+
+
+class ScheduleChange(Base, UUIDMixin):
+    """Изменение расписания группы, о котором сообщили студентам (#41).
+
+    Пишется при синхронизации с rasp.dmami.ru и при изменениях старосты. По нему
+    сайт показывает предупреждение на главной и отметку на паре в расписании.
+    """
+
+    __tablename__ = "schedule_changes"
+    __table_args__ = (Index("ix_schedule_changes_group_date", "group_id", "lesson_date"),)
+
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("groups.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    # Без внешнего ключа: удалённая пара остаётся в истории изменений
+    entry_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    kind: Mapped[ScheduleChangeKind] = mapped_column(
+        Enum(ScheduleChangeKind, native_enum=False, length=16), nullable=False
+    )
+    source: Mapped[str] = mapped_column(String(16), nullable=False)  # rasp / starosta
+    lesson_date: Mapped[date] = mapped_column(Date, nullable=False)
+    pair_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    start_time: Mapped[time] = mapped_column(Time, nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    before: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    after: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
     )
