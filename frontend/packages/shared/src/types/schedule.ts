@@ -39,12 +39,14 @@ export interface ScheduleEntry {
   change?: ScheduleChangeBrief | null
 }
 
-export type ScheduleChangeKind = 'added' | 'removed' | 'cancelled' | 'moved' | 'changed'
+export type ScheduleChangeKind = 'added' | 'removed' | 'cancelled' | 'moved' | 'changed' | 'restored'
 
 export interface ScheduleChangeBrief {
   kind: ScheduleChangeKind
   /** Готовая строка: «Пн 21.12, 2 пара · Математика — отменена» */
   text: string
+  /** Откуда: «rasp.dmami.ru» или «Староста Иванов И.» */
+  source_label: string
   before: Record<string, unknown>
   after: Record<string, unknown>
 }
@@ -53,7 +55,10 @@ export interface ScheduleChangeBrief {
 export interface ScheduleChange extends ScheduleChangeBrief {
   id: string
   entry_id: string | null
-  source: 'rasp' | 'starosta'
+  /** rasp — с сайта вуза; group — изменил кто-то из группы */
+  source: 'rasp' | 'group'
+  author_name: string | null
+  author_role: string | null
   lesson_date: string
   pair_number: number
   start_time: string

@@ -202,6 +202,9 @@ export function createScheduleApi(client: ApiClient) {
     getChanges(group: string, days = 7) {
       return client.get<ScheduleChange[]>('/schedule/changes', { group, days })
     },
+    getChangeHistory(group: string, limit = 50) {
+      return client.get<ScheduleChange[]>('/schedule/changes/history', { group, limit })
+    },
   }
 }
 
@@ -256,10 +259,10 @@ export function createNotificationsApi(client: ApiClient) {
       return client.get<NotificationListResponse>('/notifications', params as Record<string, unknown>)
     },
     markRead(id: string) {
-      return client.patch<void>(`/notifications/${id}`, { is_read: true })
+      return client.patch<void>(`/notifications/${id}/read`)
     },
     markAllRead() {
-      return client.patch<void>('/notifications/read-all', {})
+      return client.post<void>('/notifications/read-all')
     },
     getPreferences() {
       return client.get<NotificationPreferencesResponse>('/notifications/settings')

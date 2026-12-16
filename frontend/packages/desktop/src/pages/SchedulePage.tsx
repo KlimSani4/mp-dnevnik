@@ -9,6 +9,8 @@ import {
 } from 'date-fns'
 import { dateLocale, translate, useT, type MessageKey } from '../i18n'
 import { NoGroupState } from '../components/NoGroupState'
+import { ScheduleHistoryButton } from '../components/ScheduleHistory'
+import { useSearchParams } from 'react-router-dom'
 import {
   useWeekSchedule,
   useDaySchedule,
@@ -99,6 +101,7 @@ const CHANGE_LABEL: Record<string, MessageKey> = {
   added: 'changes.added',
   moved: 'changes.moved',
   changed: 'changes.changed',
+  restored: 'changes.restored',
 }
 
 function changeTail(text: string): string {
@@ -1393,6 +1396,7 @@ function WeeklyView({
 // ---------------------------------------------------------------------------
 
 export function SchedulePage() {
+  const [searchParams] = useSearchParams()
   const { t } = useT()
   const isMobile = useIsMobile()
 
@@ -1458,7 +1462,10 @@ export function SchedulePage() {
 
       {groupCode && !isLoading && (
         <div className="mt-12">
-          <ExportCalendarButton groupCode={groupCode} />
+          <div className="flex flex-wrap items-center justify-center gap-2 md:justify-end">
+            <ScheduleHistoryButton groupCode={groupCode} defaultOpen={searchParams.has('history')} />
+            <ExportCalendarButton groupCode={groupCode} />
+          </div>
         </div>
       )}
     </div>

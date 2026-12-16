@@ -1,16 +1,26 @@
+export type NotificationKind =
+  | 'schedule_change'
+  | 'new_assignment'
+  | 'deadline'
+  | 'vote'
+  | 'digest'
+  | 'class_reminder'
+  | 'queue'
+
 export interface Notification {
   id: string
   title: string
-  body: string
-  type: 'schedule_change' | 'new_assignment' | 'deadline' | 'vote' | 'digest'
+  /** Текст уведомления (может быть в несколько строк) */
+  message: string
+  type: NotificationKind
   is_read: boolean
   created_at: string
-  metadata?: Record<string, unknown>
 }
 
 export interface NotificationListResponse {
   items: Notification[]
   total: number
+  has_more: boolean
   unread_count: number
 }
 

@@ -53,6 +53,17 @@ export function useScheduleChanges(groupCode?: string, days = 7) {
   })
 }
 
+/** История изменений расписания группы с источником (#41) */
+export function useScheduleHistory(groupCode?: string, enabled = true) {
+  const api = useApi()
+
+  return useQuery({
+    queryKey: ['schedule', 'history', groupCode],
+    queryFn: () => api.schedule.getChangeHistory(groupCode ?? ''),
+    enabled: !!groupCode && enabled,
+  })
+}
+
 export function useCreateScheduleOverride() {
   const api = useApi()
   const queryClient = useQueryClient()

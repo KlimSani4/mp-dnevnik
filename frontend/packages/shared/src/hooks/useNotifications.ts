@@ -15,6 +15,23 @@ export function useNotifications(params?: NotificationListParams) {
   })
 }
 
+/**
+ * Непрочитанные уведомления для всплывающих окон: опрашиваем раз в минуту,
+ * пока вкладка открыта (#41).
+ */
+export function useUnreadNotifications() {
+  const api = useApi()
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated)
+
+  return useQuery({
+    queryKey: ['notifications', 'unread'],
+    queryFn: () => api.notifications.getList({ unread_only: true, limit: 10 }),
+    enabled: isAuthenticated,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  })
+}
+
 export function useMarkNotificationRead() {
   const api = useApi()
   const queryClient = useQueryClient()

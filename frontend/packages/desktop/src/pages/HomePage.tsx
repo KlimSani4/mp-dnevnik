@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { format, formatDistanceToNow, differenceInMinutes, isBefore } from 'date-fns'
 import { dateLocale, translate, translatePlural, useT, type MessageKey } from '../i18n'
 import { NoGroupState } from '../components/NoGroupState'
+import { ChangeBadge, SourceChip } from '../components/ScheduleHistory'
 import clsx from 'clsx'
 import { Card, Badge, ProgressBar, Button, Icon, Avatar } from '../components/ui'
 import {
@@ -189,35 +190,10 @@ function getSchedulePalette(entry: ScheduleEntry) {
 // Изменения расписания (#41)
 // ────────────────────────────────────────────────────────
 
-const CHANGE_LABEL: Record<ScheduleChangeBrief['kind'], MessageKey> = {
-  cancelled: 'changes.cancelled',
-  removed: 'changes.removed',
-  added: 'changes.added',
-  moved: 'changes.moved',
-  changed: 'changes.changed',
-}
-
 /** «Пн 21.12, 2 пара · Математика — ауд. …» → «ауд. …» */
 function changeTail(text: string): string {
   const i = text.indexOf(' — ')
   return i >= 0 ? text.slice(i + 3) : text
-}
-
-function ChangeBadge({ kind }: { kind: ScheduleChangeBrief['kind'] }) {
-  const { t } = useT()
-  const danger = kind === 'cancelled' || kind === 'removed'
-  return (
-    <span
-      className={clsx(
-        'shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase',
-        danger
-          ? 'bg-danger-100 text-danger-700 dark:bg-[#7f1d1d]/40 dark:text-[#fecaca]'
-          : 'bg-warning-100 text-[#92400e] dark:bg-[#78350f]/40 dark:text-[#fde68a]',
-      )}
-    >
-      {t(CHANGE_LABEL[kind])}
-    </span>
-  )
 }
 
 function ScheduleChangesBanner({ changes }: { changes: ScheduleChange[] }) {
@@ -237,10 +213,10 @@ function ScheduleChangesBanner({ changes }: { changes: ScheduleChange[] }) {
               {t('changes.title')}
             </h2>
             <Link
-              to="/schedule"
+              to="/schedule?history"
               className="text-xs text-primary-500 hover:text-primary-600 font-medium flex items-center gap-1 shrink-0"
             >
-              {t('changes.open')}
+              {t('changes.history')}
               <Icon name="chevron-right" size={14} />
             </Link>
           </div>
@@ -248,7 +224,12 @@ function ScheduleChangesBanner({ changes }: { changes: ScheduleChange[] }) {
             {shown.map((c) => (
               <li key={c.id} className="flex items-start gap-2 text-sm text-surface-700 dark:text-surface-200">
                 <ChangeBadge kind={c.kind} />
-                <span className="min-w-0">{c.text}</span>
+                <span className="min-w-0">
+                  {c.text}
+                  <span className="ml-2 inline-block align-middle">
+                    <SourceChip change={c} />
+                  </span>
+                </span>
               </li>
             ))}
           </ul>

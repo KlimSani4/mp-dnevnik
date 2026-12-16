@@ -33,6 +33,16 @@ const TYPE_CONFIG: Record<Notification['type'], { icon: React.ReactNode; color: 
     color: 'bg-success-100 text-success-600 dark:bg-success-500/20 dark:text-success-400',
     label: 'notif.type.digest',
   },
+  class_reminder: {
+    icon: <ClockIcon />,
+    color: 'bg-info-100 text-info-600 dark:bg-info-500/20 dark:text-info-400',
+    label: 'notif.type.reminder',
+  },
+  queue: {
+    icon: <UsersIcon />,
+    color: 'bg-primary-100 text-primary-600 dark:bg-primary-500/20 dark:text-primary-400',
+    label: 'notif.type.queue',
+  },
 }
 
 export function NotificationsPage() {
@@ -131,7 +141,7 @@ export function NotificationsPage() {
       {/* Notification list */}
       <div className="space-y-2">
         {filtered.map((notif) => {
-          const config = TYPE_CONFIG[notif.type]
+          const config = TYPE_CONFIG[notif.type] ?? TYPE_CONFIG.digest
           return (
             <Card
               key={notif.id}
@@ -153,8 +163,8 @@ export function NotificationsPage() {
                       <span className="w-2 h-2 rounded-full bg-primary-500 flex-shrink-0" />
                     )}
                   </div>
-                  <p className="text-sm text-surface-600 dark:text-surface-400 line-clamp-2">
-                    {notif.body}
+                  <p className="text-sm text-surface-600 dark:text-surface-400 whitespace-pre-line">
+                    {notif.message}
                   </p>
                   <span className="text-xs text-surface-400 dark:text-surface-500 mt-1 block">
                     {new Date(notif.created_at).toLocaleString(lang === 'ru' ? 'ru-RU' : 'en-GB', {

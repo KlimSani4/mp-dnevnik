@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
 import { Outlet, NavLink, useLocation } from 'react-router-dom'
 import { clsx } from 'clsx'
-import { useCurrentUser, useGroupContext } from '@nexora/shared'
+import { useCurrentUser, useGroupContext, useUnreadNotifications } from '@nexora/shared'
+import { NotificationToasts } from '../components/NotificationToasts'
 import { Icon } from '../components/ui/Icon'
 import { useT, type MessageKey } from '../i18n'
 
@@ -35,6 +36,7 @@ const tabBarItems = [
 ]
 
 export function Layout() {
+  const unreadCount = useUnreadNotifications().data?.unread_count ?? 0
   const [collapsed, setCollapsed] = useState(false)
   const { pathname } = useLocation()
   const isAssignmentsPage = pathname === '/assignments'
@@ -136,8 +138,18 @@ export function Layout() {
                 )
               }
             >
-              <Icon className="w-5 h-5 flex-shrink-0" />
+              <span className="relative flex-shrink-0">
+                <Icon className="w-5 h-5" />
+                {to === '/notifications' && unreadCount > 0 && collapsed && (
+                  <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-danger-500 ring-2 ring-white dark:ring-surface-800" />
+                )}
+              </span>
               {!collapsed && t(label)}
+              {!collapsed && to === '/notifications' && unreadCount > 0 && (
+                <span className="ml-auto min-w-5 rounded-full bg-danger-500 px-1.5 text-center text-xs font-semibold leading-5 text-white">
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
             </NavLink>
           ))}
         </nav>
@@ -210,6 +222,8 @@ export function Layout() {
           <Outlet />
         </div>
       </main>
+
+      <NotificationToasts />
 
       {/* Mobile navigation dock */}
       <nav className="fixed inset-x-0 bottom-0 z-50 px-3 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] md:hidden">

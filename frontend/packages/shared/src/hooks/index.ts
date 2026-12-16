@@ -8,6 +8,7 @@ export {
   useDeleteScheduleOverride,
   useMyScheduleOverrides,
   useScheduleChanges,
+  useScheduleHistory,
 } from './useSchedule'
 export {
   useAssignments,
@@ -45,6 +46,7 @@ export { useGroupContext } from './useGroupContext'
 export { useDashboard } from './useDashboard'
 export {
   useNotifications,
+  useUnreadNotifications,
   useMarkNotificationRead,
   useMarkAllNotificationsRead,
   useNotificationPreferences,
