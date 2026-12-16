@@ -194,6 +194,7 @@ class ScheduleChangeKind(enum.StrEnum):
     CANCELLED = "cancelled"  # староста отменил пару
     MOVED = "moved"  # перенесли на другой день или пару
     CHANGED = "changed"  # другое время, аудитория, преподаватель или формат
+    RESTORED = "restored"  # отмену сняли — пара будет
 
 
 class ScheduleChange(Base, UUIDMixin):
@@ -216,7 +217,14 @@ class ScheduleChange(Base, UUIDMixin):
     kind: Mapped[ScheduleChangeKind] = mapped_column(
         Enum(ScheduleChangeKind, native_enum=False, length=16), nullable=False
     )
-    source: Mapped[str] = mapped_column(String(16), nullable=False)  # rasp / starosta
+    # rasp — синхронизация с rasp.dmami.ru; group — изменение участника группы (автор ниже)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    author_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # Имя и роль на момент изменения: история не меняется, если человек сменит роль
+    author_name: Mapped[str | None] = mapped_column(String(255))
+    author_role: Mapped[str | None] = mapped_column(String(32))
     lesson_date: Mapped[date] = mapped_column(Date, nullable=False)
     pair_number: Mapped[int] = mapped_column(Integer, nullable=False)
     start_time: Mapped[time] = mapped_column(Time, nullable=False)

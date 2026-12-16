@@ -3,7 +3,10 @@
 Изменения приходят из двух мест:
 - синхронизация с rasp.dmami.ru: пару убрали, добавили, перенесли, сменили время,
   аудиторию или преподавателя (заболел преподаватель — пару убирают с сайта вуза);
-- староста: отменил пару, сменил аудиторию, перевёл в онлайн, добавил пару группе.
+- участник группы: староста отменил пару, сменил аудиторию, перевёл в онлайн, снял
+  отмену; кто-то добавил или удалил событие для всей группы.
+
+У каждого изменения — источник: rasp.dmami.ru или кто именно и в какой роли.
 
 Сообщаем только о парах в ближайшие WINDOW_DAYS дней: правка расписания на конец
 семестра никому не нужна в Telegram. Каждое изменение пишется в schedule_changes —
@@ -25,9 +28,10 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.core.models.group import Student
+from src.core.models.group import Student, StudentRole
 from src.core.models.notification import Notification, NotificationPreference, NotificationType
 from src.core.models.schedule import ScheduleChange, ScheduleChangeKind, ScheduleEntry
+from src.core.models.user import User
 from src.core.repositories.schedule import entry_applies_on
 
 logger = logging.getLogger(__name__)
@@ -48,6 +52,55 @@ FIELD_NAMES = {
     "format": "формат",
     "link": "ссылка",
 }
+
+
+SOURCE_RASP = "rasp"
+SOURCE_GROUP = "group"
+ROLE_LABEL = {
+    StudentRole.STAROSTA.value: "Староста",
+    StudentRole.DEPUTY.value: "Заместитель старосты",
+    StudentRole.ASSISTANT.value: "Помощник старосты",
+    StudentRole.STUDENT.value: "Участник группы",
+    "teacher": "Преподаватель",
+    "moderator": "Модератор",
+}
+
+
+@dataclass
+class Author:
+    """Кто изменил расписание группы."""
+
+    id: uuid.UUID
+    name: str
+    role: str  # starosta / deputy / assistant / student / teacher / moderator
+
+
+async def author_for(session: AsyncSession, user_id: uuid.UUID, group_id: uuid.UUID) -> Author:
+    """Имя и роль автора изменения в этой группе."""
+    user = await session.get(User, user_id)
+    role = (
+        await session.execute(
+            select(Student.role).where(Student.user_id == user_id, Student.group_id == group_id)
+        )
+    ).scalar_one_or_none()
+    if user is not None and user.is_teacher:
+        role_name = "teacher"
+    elif role is not None:
+        role_name = str(role.value if hasattr(role, "value") else role)
+    elif user is not None and user.is_moderator:
+        role_name = "moderator"
+    else:
+        role_name = StudentRole.STUDENT.value
+    name = (user.display_name if user else None) or "без имени"
+    return Author(id=user_id, name=name, role=role_name)
+
+
+def source_label(source: str, author_name: str | None, author_role: str | None) -> str:
+    """«rasp.dmami.ru» или «Староста Иванов И.»."""
+    if source == SOURCE_RASP:
+        return "rasp.dmami.ru"
+    role = ROLE_LABEL.get(author_role or "", "Участник группы")
+    return f"{role} {author_name}" if author_name else role
 
 
 @dataclass
@@ -251,6 +304,32 @@ def override_draft(
     return None
 
 
+def undo_draft(
+    entry: ScheduleEntry,
+    subject: str,
+    override_type: str,
+    value: str | None,
+    target_date: date | None,
+    today: date,
+) -> Draft | None:
+    """Изменение для группы удалили → что это значит для студентов."""
+    draft = override_draft(entry, subject, override_type, value, target_date, today)
+    if draft is None:
+        return None
+    if draft.kind == ScheduleChangeKind.CANCELLED:
+        draft.kind = ScheduleChangeKind.RESTORED
+    elif draft.kind == ScheduleChangeKind.ADDED:
+        draft.kind = ScheduleChangeKind.REMOVED
+        draft.before, draft.after = draft.after, {}
+    elif "room" in draft.after:
+        draft.before, draft.after = {"room": value}, {"room": entry.room}
+    elif "format" in draft.after:
+        draft.before, draft.after = {"format": "онлайн"}, {"format": "очно"}
+    else:
+        return None  # ссылку убрали — не повод писать всей группе
+    return draft
+
+
 def describe(change: Draft | ScheduleChange) -> str:
     """Одна строка: «Пн 21.12, 2 пара · Математика — отменена»."""
     day = change.lesson_date
@@ -259,6 +338,8 @@ def describe(change: Draft | ScheduleChange) -> str:
     kind = change.kind
     if kind == ScheduleChangeKind.CANCELLED:
         tail = "отменена"
+    elif kind == ScheduleChangeKind.RESTORED:
+        tail = "отмену сняли, пара будет"
     elif kind == ScheduleChangeKind.REMOVED:
         tail = "пары больше нет в расписании"
     elif kind == ScheduleChangeKind.ADDED:
@@ -287,7 +368,7 @@ def describe(change: Draft | ScheduleChange) -> str:
     return f"{head} — {tail}"
 
 
-def render(drafts: list[Draft], *, html: bool) -> str:
+def render(drafts: list[Draft], *, html: bool, source: str = "") -> str:
     lines = [describe(d) for d in drafts[:MAX_LINES]]
     if html:
         lines = [escape(line) for line in lines]
@@ -296,7 +377,10 @@ def render(drafts: list[Draft], *, html: bool) -> str:
         lines.append(f"и ещё {rest}")
     bullet = "• "
     body = "\n".join(bullet + line for line in lines)
-    return f"<b>{TITLE}</b>\n{body}" if html else body
+    if html:
+        tail = f"\n<i>Источник: {escape(source)}</i>" if source else ""
+        return f"<b>{TITLE}</b>\n{body}{tail}"
+    return f"{body}\nИсточник: {source}" if source else body
 
 
 async def recipients(
@@ -344,15 +428,18 @@ async def record(
     group_id: uuid.UUID,
     drafts: list[Draft],
     *,
-    source: str,
-    author_id: uuid.UUID | None = None,
+    author: Author | None = None,
 ) -> Pending | None:
     """Записать изменения и уведомления на сайте в текущую транзакцию.
+
+    Без автора — изменение пришло с rasp.dmami.ru.
 
     Возвращает, что разослать в Telegram после commit (send_pending).
     """
     if not drafts:
         return None
+    source = SOURCE_GROUP if author else SOURCE_RASP
+    label = source_label(source, author.name if author else None, author.role if author else None)
     for d in drafts:
         session.add(
             ScheduleChange(
@@ -360,6 +447,9 @@ async def record(
                 entry_id=d.entry_id,
                 kind=d.kind,
                 source=source,
+                author_id=author.id if author else None,
+                author_name=author.name if author else None,
+                author_role=author.role if author else None,
                 lesson_date=d.lesson_date,
                 pair_number=d.pair_number,
                 start_time=d.start_time,
@@ -368,8 +458,8 @@ async def record(
                 after=d.after,
             )
         )
-    users = await recipients(session, group_id, exclude=author_id)
-    message = render(drafts, html=False)
+    users = await recipients(session, group_id, exclude=author.id if author else None)
+    message = render(drafts, html=False, source=label)
     for uid in users:
         session.add(
             Notification(
@@ -388,7 +478,7 @@ async def record(
     today = date.today()
     return Pending(
         user_ids=users,
-        text=render(drafts, html=True),
+        text=render(drafts, html=True, source=label),
         urgent=any(d.lesson_date == today for d in drafts),
     )
 

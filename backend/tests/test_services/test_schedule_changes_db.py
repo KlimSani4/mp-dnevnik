@@ -287,3 +287,75 @@ async def test_personal_override_is_silent(world: World) -> None:
             author_id=w.users["anna"].id,
         )
     assert w.sent == [] and await _rows(w, ScheduleChange) == []
+
+
+async def test_source_is_shown_in_message_feed_and_history(world: World) -> None:
+    w = world
+    await _import(w, BASE)
+    await _import(w, [item("Математика", 1, room="ав5108"), *BASE[1:]])
+    assert "Источник: rasp.dmami.ru" in w.sent[-1].text
+    async with w.maker() as s:
+        entry = (
+            await s.execute(select(ScheduleEntry).where(ScheduleEntry.pair_number == 2))
+        ).scalar_one()
+        await ScheduleService(s).create_override(
+            entry.id,
+            scope=OverrideScope.GROUP,
+            override_type=OverrideType.CANCEL,
+            target_date=DAY,
+            author_id=w.users["head"].id,
+        )
+    assert "Источник: Староста head" in w.sent[-1].text
+    site = [n.message for n in await _rows(w, Notification)]
+    assert any("Источник: Староста head" in m for m in site)
+
+    async with w.maker() as s:
+        history = await ScheduleService(s).get_history("241-327", w.users["anna"].id)
+    assert [(h.subject, h.source_label) for h in history] == [
+        ("Физика", "Староста head"),
+        ("Математика", "rasp.dmami.ru"),
+    ]
+    assert history[0].author_role == "starosta"
+
+
+async def test_history_is_for_group_members_only(world: World) -> None:
+    from src.shared.exceptions import AuthorizationError
+
+    async with world.maker() as s:
+        stranger = User(display_name="stranger")
+        s.add(stranger)
+        await s.commit()
+        with pytest.raises(AuthorizationError):
+            await ScheduleService(s).get_history("241-327", stranger.id)
+
+
+async def test_removing_group_cancel_tells_lesson_is_back(world: World) -> None:
+    w = world
+    await _import(w, BASE)
+    async with w.maker() as s:
+        entry = (
+            await s.execute(select(ScheduleEntry).where(ScheduleEntry.pair_number == 2))
+        ).scalar_one()
+        override = await ScheduleService(s).create_override(
+            entry.id,
+            scope=OverrideScope.GROUP,
+            override_type=OverrideType.CANCEL,
+            target_date=DAY,
+            author_id=w.users["head"].id,
+        )
+    async with w.maker() as s:
+        await ScheduleService(s).delete_override(override.id, w.users["head"].id)
+    assert "Физика — отмену сняли, пара будет" in w.sent[-1].text
+    kinds = sorted(c.kind for c in await _rows(w, ScheduleChange))
+    assert kinds == [ScheduleChangeKind.CANCELLED, ScheduleChangeKind.RESTORED]
+
+
+async def test_notification_list_counts_unread(world: World) -> None:
+    from src.core.services.notification import NotificationService
+
+    w = world
+    await _import(w, BASE)
+    await _import(w, BASE[:2])
+    async with w.maker() as s:
+        listing = await NotificationService(s).get_user_notifications(w.users["anna"].id)
+    assert listing.unread_count == 1 and listing.items[0].title == "Изменения в расписании"

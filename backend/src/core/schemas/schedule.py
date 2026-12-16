@@ -89,6 +89,8 @@ class ScheduleChangeBrief(BaseModel):
 
     kind: str
     text: str = ""
+    # «rasp.dmami.ru» или «Староста Иванов И.»
+    source_label: str = ""
     before: dict[str, Any] = Field(default_factory=dict)
     after: dict[str, Any] = Field(default_factory=dict)
 
@@ -101,6 +103,8 @@ class ScheduleChangeResponse(ScheduleChangeBrief):
     id: uuid.UUID
     entry_id: uuid.UUID | None
     source: str
+    author_name: str | None = None
+    author_role: str | None = None
     lesson_date: date
     pair_number: int
     start_time: time

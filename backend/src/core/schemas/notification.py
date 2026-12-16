@@ -28,6 +28,8 @@ class NotificationListResponse(BaseModel):
     items: list[NotificationResponse]
     total: int
     has_more: bool
+    # Непрочитанных всего — для счётчика и всплывающих уведомлений на сайте
+    unread_count: int = 0
 
 
 class NotificationPreferenceResponse(BaseModel):

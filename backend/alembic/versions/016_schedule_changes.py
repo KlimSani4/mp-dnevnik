@@ -1,9 +1,10 @@
 """Изменения расписания (#41).
 
 Таблица schedule_changes: что поменялось в расписании группы — новая, убранная,
-отменённая, перенесённая или изменённая пара. Пишется при синхронизации
-с rasp.dmami.ru и при изменениях старосты; по ней сайт показывает предупреждение
-на главной и отметку на паре.
+отменённая, перенесённая, изменённая пара или снятая отмена. Пишется при
+синхронизации с rasp.dmami.ru и при изменениях участников группы (кто и в какой
+роли — author_*). По ней сайт показывает историю, предупреждение на главной
+и отметку на паре.
 
 Revision ID: 016
 Revises: 015
@@ -44,6 +45,11 @@ def upgrade() -> None:
         sa.Column("entry_id", UUID(as_uuid=True)),
         sa.Column("kind", sa.String(16), nullable=False),
         sa.Column("source", sa.String(16), nullable=False),
+        sa.Column(
+            "author_id", UUID(as_uuid=True), sa.ForeignKey("users.id", ondelete="SET NULL")
+        ),
+        sa.Column("author_name", sa.String(255)),
+        sa.Column("author_role", sa.String(32)),
         sa.Column("lesson_date", sa.Date(), nullable=False),
         sa.Column("pair_number", sa.Integer(), nullable=False),
         sa.Column("start_time", sa.Time(), nullable=False),

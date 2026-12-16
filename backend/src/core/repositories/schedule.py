@@ -419,11 +419,30 @@ class ScheduleChangeRepository:
         group_id: uuid.UUID,
         drafts: list[Draft],
         *,
-        source: str,
         author_id: uuid.UUID | None = None,
     ) -> Pending | None:
+        """Без автора — изменение с rasp.dmami.ru; с автором — его имя и роль в группе."""
         from src.core.services import schedule_changes
 
-        return await schedule_changes.record(
-            self.session, group_id, drafts, source=source, author_id=author_id
+        author = (
+            await schedule_changes.author_for(self.session, author_id, group_id)
+            if author_id
+            else None
+        )
+        return await schedule_changes.record(self.session, group_id, drafts, author=author)
+
+    async def history(
+        self, group_id: uuid.UUID, *, limit: int, offset: int = 0
+    ) -> list[ScheduleChange]:
+        """История изменений группы, сначала новые."""
+        return list(
+            (
+                await self.session.execute(
+                    select(ScheduleChange)
+                    .where(ScheduleChange.group_id == group_id)
+                    .order_by(ScheduleChange.created_at.desc(), ScheduleChange.pair_number)
+                    .offset(offset)
+                    .limit(limit)
+                )
+            ).scalars()
         )

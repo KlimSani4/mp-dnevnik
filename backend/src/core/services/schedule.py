@@ -274,6 +274,9 @@ class ScheduleService:
             item.change = ScheduleChangeBrief(
                 kind=change.kind.value,
                 text=changes.describe(change),
+                source_label=changes.source_label(
+                    change.source, change.author_name, change.author_role
+                ),
                 before=change.before or {},
                 after=change.after or {},
             )
@@ -289,12 +292,37 @@ class ScheduleService:
         rows = await self.change_repo.feed(
             group.id, today, today + timedelta(days=days - 1), since=since
         )
-        return [
-            ScheduleChangeResponse.model_validate(c).model_copy(
-                update={"text": changes.describe(c), "kind": c.kind.value}
-            )
-            for c in rows
-        ]
+        return [self._change_response(c) for c in rows]
+
+    @staticmethod
+    def _change_response(c: ScheduleChange) -> ScheduleChangeResponse:
+        return ScheduleChangeResponse.model_validate(c).model_copy(
+            update={
+                "text": changes.describe(c),
+                "kind": c.kind.value,
+                "source_label": changes.source_label(c.source, c.author_name, c.author_role),
+            }
+        )
+
+    async def get_history(
+        self, group_code: str, user_id: uuid.UUID, *, limit: int = 50, offset: int = 0
+    ) -> list[ScheduleChangeResponse]:
+        """История изменений расписания группы: что, когда и кто (#41).
+
+        Видят участники группы и модераторы: в истории имена людей.
+        """
+        group = await self.group_repo.get_by_code(group_code)
+        if not group:
+            raise NotFoundError(f"Group {group_code} not found")
+        students = await self.student_repo.get_user_students(user_id)
+        if not any(s.group_id == group.id for s in students):
+            from src.core.models.user import User
+
+            user = await self.session.get(User, user_id)
+            if not (user and user.is_moderator):
+                raise AuthorizationError("Not a member of this group")
+        rows = await self.change_repo.history(group.id, limit=limit, offset=offset)
+        return [self._change_response(c) for c in rows]
 
     async def get_group_schedule(
         self,
@@ -459,7 +487,7 @@ class ScheduleService:
         pending = None
         if before:
             drafts = changes.diff_import(before, after, date.today())
-            pending = await self.change_repo.record(group.id, drafts, source="rasp")
+            pending = await self.change_repo.record(group.id, drafts)
 
         await self.session.commit()
         changes.send_pending(pending)
@@ -649,7 +677,7 @@ class ScheduleService:
             )
             if draft:
                 pending = await self.change_repo.record(
-                    entry.group_id, [draft], source="starosta", author_id=author_id
+                    entry.group_id, [draft], author_id=author_id
                 )
 
         await self.session.commit()
@@ -674,8 +702,29 @@ class ScheduleService:
         if override.author_id != user_id:
             raise AuthorizationError("Can only delete own overrides")
 
+        # Убрали изменение для всей группы — сообщить остальным (#41)
+        pending = None
+        if override.scope == OverrideScope.GROUP:
+            entry = await self.entry_repo.get(override.entry_id)
+            subject = await self.subject_repo.get(entry.subject_id) if entry else None
+            draft = (
+                changes.undo_draft(
+                    entry,
+                    subject.name if subject else "",
+                    override.override_type.value,
+                    override.value,
+                    override.date,
+                    date.today(),
+                )
+                if entry
+                else None
+            )
+            if draft and entry:
+                pending = await self.change_repo.record(entry.group_id, [draft], author_id=user_id)
+
         await self.override_repo.delete(override)
         await self.session.commit()
+        changes.send_pending(pending)
 
     async def get_week_schedule(
         self,

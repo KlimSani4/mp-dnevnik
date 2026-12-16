@@ -67,6 +67,19 @@ async def get_schedule_changes(
     return await ScheduleService(db).get_changes(group, days)
 
 
+@router.get("/changes/history", response_model=list[ScheduleChangeResponse])
+async def get_schedule_history(
+    db: DBSession,
+    user: CurrentUser,
+    group: str = Query(..., description="Group code"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> list[ScheduleChangeResponse]:
+    """История изменений расписания группы (#41): что, когда и откуда — rasp.dmami.ru
+    или кто из группы. Только для участников группы и модераторов."""
+    return await ScheduleService(db).get_history(group, user.id, limit=limit, offset=offset)
+
+
 @router.get("/group/{code}", response_model=list[ScheduleEntryWithSubject])
 async def get_group_full_schedule(
     code: str,

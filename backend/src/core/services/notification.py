@@ -52,11 +52,17 @@ class NotificationService:
         )
 
         items = [NotificationResponse.model_validate(n) for n in notifications]
+        unread = (
+            total
+            if unread_only
+            else await self.notification_repo.count_user_notifications(user_id, unread_only=True)
+        )
 
         return NotificationListResponse(
             items=items,
             total=total,
             has_more=(offset + limit) < total,
+            unread_count=unread,
         )
 
     async def mark_as_read(
