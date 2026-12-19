@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Layout } from './layouts/Layout'
 import { AuthGuard } from './components/AuthGuard'
@@ -13,6 +13,7 @@ import { NotificationsPage } from './pages/NotificationsPage'
 import { OnboardingPage } from './pages/OnboardingPage'
 import { ModerationPage } from './pages/ModerationPage'
 import { JoinPage } from './pages/JoinPage'
+import { VKCallbackPage } from './pages/VKCallbackPage'
 import { TelegramGate } from './components/TelegramGate'
 
 const queryClient = new QueryClient({
@@ -24,6 +25,15 @@ const queryClient = new QueryClient({
   },
 })
 
+/**
+ * В приложении VK ID (54914733) доверенный redirect — /home.
+ * С ?code это возврат из VK ID, иначе просто главная.
+ */
+function VKHomeRedirect() {
+  const { search } = useLocation()
+  return new URLSearchParams(search).has('code') ? <VKCallbackPage /> : <Navigate to="/" replace />
+}
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -32,6 +42,8 @@ export function App() {
         <Routes>
           <Route path="/onboarding" element={<OnboardingPage />} />
           <Route path="/join/:token" element={<JoinPage />} />
+          <Route path="/auth/vk" element={<VKCallbackPage />} />
+          <Route path="/home" element={<VKHomeRedirect />} />
           <Route element={<AuthGuard />}>
             <Route element={<Layout />}>
               <Route path="/" element={<HomePage />} />

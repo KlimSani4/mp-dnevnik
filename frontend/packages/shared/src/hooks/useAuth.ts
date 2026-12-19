@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useApi } from './useApi'
 import { useAuthStore } from '../stores/auth'
-import type { TelegramAuthRequest, AuthTokens, UserUpdateRequest } from '../types'
+import type { TelegramAuthRequest, VKAuthRequest, AuthTokens, UserUpdateRequest } from '../types'
 import { ApiClientError } from '../api'
 
 export function useCurrentUser() {
@@ -43,6 +43,20 @@ export function useLoginWithTelegram() {
 
   return useMutation({
     mutationFn: (data: TelegramAuthRequest): Promise<AuthTokens> => api.auth.loginWithTelegram(data),
+    onSuccess: (tokens) => {
+      setTokens(tokens)
+      queryClient.invalidateQueries({ queryKey: ['user'] })
+    },
+  })
+}
+
+export function useLoginWithVK() {
+  const api = useApi()
+  const setTokens = useAuthStore((s) => s.setTokens)
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (data: VKAuthRequest): Promise<AuthTokens> => api.auth.loginWithVK(data),
     onSuccess: (tokens) => {
       setTokens(tokens)
       queryClient.invalidateQueries({ queryKey: ['user'] })

@@ -20,6 +20,14 @@ export interface TelegramAuthRequest {
   widget_data?: TelegramWidgetData
 }
 
+/** VK ID: данные из редиректа VK + PKCE. Обмен кода на токены делает бэкенд (#128). */
+export interface VKAuthRequest {
+  code: string
+  code_verifier: string
+  device_id: string
+  state: string
+}
+
 export interface RefreshTokenRequest {
   refresh_token: string
 }

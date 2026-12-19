@@ -5,6 +5,7 @@ import { Button, Card } from '../components/ui'
 import { GroupPicker } from '../components/GroupPicker'
 import { useAuthStore, useDevLogin, useTelegramBotAuth, useTelegramBotPoll, useTodaySchedule } from '@nexora/shared'
 import { useT } from '../i18n'
+import { isVKEnabled, startVKLogin } from '../lib/vkid'
 
 type Step = 'welcome' | 'group' | 'preview' | 'done'
 
@@ -72,6 +73,19 @@ export function OnboardingPage() {
     }
   }
 
+  const [vkPending, setVkPending] = useState(false)
+
+  const handleVKAuth = async () => {
+    setLoginError(null)
+    setVkPending(true)
+    try {
+      await startVKLogin(invite)
+    } catch {
+      setVkPending(false)
+      setLoginError(t('onb.authError'))
+    }
+  }
+
   const handlePollSuccess = () => {
     setPollToken(null)
     setAwaitingBot(false)
@@ -133,7 +147,7 @@ export function OnboardingPage() {
               {t('onb.tagline')}
             </p>
             <p className="text-surface-400 dark:text-surface-500 text-sm mb-8">
-              {t('onb.loginHint')}
+              {isVKEnabled() ? t('onb.loginHintVK') : t('onb.loginHint')}
             </p>
 
             {!awaitingBot ? (
@@ -156,7 +170,24 @@ export function OnboardingPage() {
                   t('onb.loginTelegram')
                 )}
               </Button>
-            ) : (
+            ) : null}
+
+            {/* VK ID: кнопка по правилам оформления VK ID, видна только если задан VITE_VK_CLIENT_ID (#128) */}
+            {isVKEnabled() && !awaitingBot && (
+              <button
+                type="button"
+                onClick={handleVKAuth}
+                disabled={vkPending}
+                className="w-full max-w-xs mx-auto mb-4 flex items-center justify-center gap-2 h-12 rounded-xl bg-[#0077FF] hover:bg-[#0071F2] active:bg-[#0069E1] text-white font-medium transition-colors disabled:opacity-70"
+              >
+                <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path fill="currentColor" fillRule="evenodd" clipRule="evenodd" d="M4.687 4.687C3.5 5.875 3.5 7.784 3.5 11.6v.7c0 3.817 0 5.726 1.187 6.913C5.875 20.4 7.784 20.4 11.6 20.4h.7c3.817 0 5.726 0 6.913-1.187C20.4 18.026 20.4 16.117 20.4 12.3v-.7c0-3.817 0-5.726-1.187-6.913C18.026 3.5 16.117 3.5 12.3 3.5h-.7c-3.817 0-5.726 0-6.913 1.187Zm1.665 4.059c.092 4.394 2.29 7.034 6.142 7.034h.218v-2.514c1.416.141 2.487 1.176 2.916 2.514h2.001c-.549-2-1.993-3.106-2.895-3.528.902-.521 2.17-1.789 2.473-3.506h-1.817c-.395 1.394-1.563 2.662-2.678 2.782V8.746H10.89v4.873c-1.127-.282-2.55-1.648-2.613-4.873H6.352Z" />
+                </svg>
+                {vkPending ? t('onb.openingVK') : t('onb.loginVK')}
+              </button>
+            )}
+
+            {awaitingBot && (
               <div className="space-y-4">
                 <div className="flex items-center justify-center gap-2 text-surface-500 dark:text-surface-400">
                   <svg className="w-5 h-5 animate-spin text-primary-500" viewBox="0 0 24 24" fill="none">

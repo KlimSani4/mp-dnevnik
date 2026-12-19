@@ -832,4 +832,13 @@ export const ru = {
   'groupSwitch.confirm': 'Сменить на {code}',
   'groupSwitch.button': 'Перейти',
   'groupSwitch.tooMany': 'Вы состоите в нескольких группах, а можно только в одной. Выйдите из лишней — личные события при этом сохранятся.',
+  // vk id
+  'onb.loginHintVK': 'Для начала войди через Telegram или VK',
+  'onb.loginVK': 'Войти через VK ID',
+  'onb.openingVK': 'Открываем VK ID...',
+  'vk.backToLogin': 'Вернуться ко входу',
+  'vk.cancelled': 'Вход через VK отменён. Попробуйте ещё раз.',
+  'vk.failed': 'Не удалось войти через VK. Попробуйте ещё раз.',
+  'vk.signingIn': 'Входим через VK...',
+  'vk.stateMismatch': 'Сессия входа устарела. Начните вход через VK заново.',
 }
