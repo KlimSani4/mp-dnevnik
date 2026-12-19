@@ -10,7 +10,7 @@ const STORAGE_KEY = 'vkid_pending'
 export const VK_CLIENT_ID = (import.meta.env.VITE_VK_CLIENT_ID as string | undefined) || ''
 export const VK_REDIRECT_URI =
   (import.meta.env.VITE_VK_REDIRECT_URI as string | undefined) ||
-  (typeof window !== 'undefined' ? `${window.location.origin}/auth/vk` : '')
+  (typeof window !== 'undefined' ? `${window.location.origin}/home` : '')
 
 /** Кнопка показывается только когда задан client_id приложения VK ID. */
 export const isVKEnabled = () => VK_CLIENT_ID !== ''

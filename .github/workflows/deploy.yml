@@ -133,8 +133,8 @@ jobs:
           build-args: |
             VITE_API_URL=https://nexora.digitaldrugs.tech/api/v1
             VITE_TELEGRAM_BOT_USERNAME=nexora_mpu_bot
-            VITE_VK_CLIENT_ID=${{ vars.VK_CLIENT_ID }}
-            VITE_VK_REDIRECT_URI=https://nexora.digitaldrugs.tech/auth/vk
+            VITE_VK_CLIENT_ID=54914733
+            VITE_VK_REDIRECT_URI=https://nexora.digitaldrugs.tech/home
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
       - name: Опубликовать дайджест для прода
