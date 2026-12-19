@@ -2,6 +2,7 @@ import type { ApiClient } from './client'
 import type {
   AuthTokens,
   TelegramAuthRequest,
+  VKAuthRequest,
   TelegramBotInitResponse,
   TelegramBotPollResponse,
   RefreshTokenRequest,
@@ -65,6 +66,9 @@ export function createAuthApi(client: ApiClient) {
   return {
     loginWithTelegram(data: TelegramAuthRequest) {
       return client.post<AuthTokens>('/auth/telegram', data)
+    },
+    loginWithVK(data: VKAuthRequest) {
+      return client.post<AuthTokens>('/auth/vk', data)
     },
     devLogin(data: { telegram_id: string }) {
       return client.post<AuthTokens>('/auth/dev', data)

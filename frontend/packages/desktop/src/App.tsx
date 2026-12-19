@@ -13,6 +13,7 @@ import { NotificationsPage } from './pages/NotificationsPage'
 import { OnboardingPage } from './pages/OnboardingPage'
 import { ModerationPage } from './pages/ModerationPage'
 import { JoinPage } from './pages/JoinPage'
+import { VKCallbackPage } from './pages/VKCallbackPage'
 import { TelegramGate } from './components/TelegramGate'
 
 const queryClient = new QueryClient({
@@ -32,6 +33,7 @@ export function App() {
         <Routes>
           <Route path="/onboarding" element={<OnboardingPage />} />
           <Route path="/join/:token" element={<JoinPage />} />
+          <Route path="/auth/vk" element={<VKCallbackPage />} />
           <Route element={<AuthGuard />}>
             <Route element={<Layout />}>
               <Route path="/" element={<HomePage />} />

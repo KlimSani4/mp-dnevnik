@@ -833,4 +833,13 @@ export const en: Messages = {
   'groupSwitch.confirm': 'Switch to {code}',
   'groupSwitch.button': 'Switch',
   'groupSwitch.tooMany': 'You are in several groups, but only one is allowed. Leave the extra one — your personal events are kept.',
+  // vk id
+  'onb.loginHintVK': 'Sign in with Telegram or VK to get started',
+  'onb.loginVK': 'Sign in with VK ID',
+  'onb.openingVK': 'Opening VK ID...',
+  'vk.backToLogin': 'Back to sign-in',
+  'vk.cancelled': 'VK sign-in was cancelled. Please try again.',
+  'vk.failed': "Couldn't sign in with VK. Please try again.",
+  'vk.signingIn': 'Signing in with VK...',
+  'vk.stateMismatch': 'The sign-in session has expired. Start VK sign-in again.',
 }

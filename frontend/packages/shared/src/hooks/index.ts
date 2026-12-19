@@ -1,5 +1,5 @@
 export { useApi } from './useApi'
-export { useCurrentUser, useDevLogin, useLoginWithTelegram, useLogout, useTelegramBotAuth, useTelegramBotPoll } from './useAuth'
+export { useCurrentUser, useDevLogin, useLoginWithTelegram, useLoginWithVK, useLogout, useTelegramBotAuth, useTelegramBotPoll } from './useAuth'
 export {
   useTodaySchedule,
   useWeekSchedule,
